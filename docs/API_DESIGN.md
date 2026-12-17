@@ -1,0 +1,82 @@
+# API 设计
+
+同源 JSON API 使用 `/api/v1`，由 FastAPI 与 Pydantic 生成 OpenAPI。下表路径均相对于此版本前缀。系统探针单独使用 `/health/live` 和 `/health/ready`，仅返回最小状态。时间使用 UTC RFC 3339，日期参数使用 YYYY-MM-DD，时区使用 IANA 名称。
+
+## 路由
+
+| 模块 | 路径 | 权限和结果 |
+| --- | --- | --- |
+| 会话 | POST `/session`、GET `/session`、DELETE `/session` | 登录限流，登录成功返回当前用户且设置会话 Cookie。获取或退出需要会话。 |
+| 仪表盘 | GET `/dashboard` | 汇总日窗与来源状态。参数 `date`、`timezone` 可选。 |
+| CVE | GET `/vulnerabilities`、GET `/vulnerabilities/{cve_id}`、GET `/vulnerabilities/{cve_id}/revisions` | 列表支持 `q`、`severity`、`component_id`、`updated_since`。详情包含范围、材料关联及来源声明摘要。 |
+| 中国版 | GET `/china/advisories`、GET `/china/advisories/{native_id}` | 检索原生编号、标题或明示的 CVE，可用 `source=cnvd` 或 `cnnvd` 筛选。详情附最近 25 条来源快照。 |
+| 公开材料 | GET `/public-artifacts`、GET `/public-artifacts/{id}`、GET `/public-artifacts/{id}/revisions` | 支持 `cve_id`、`disclosure_status` 列表筛选。仅提供来源元数据和历史。 |
+| 组件 | GET `/components`、GET `/components/{id}`、POST `/components`、POST `/components/{id}/aliases`、PUT `/components/{id}/watch` | 按生态、名称检索。管理员创建组件和映射。分析员可更新共享关注状态，操作写审计。 |
+| 来源 | GET `/sources`、GET `/source-snapshots/{id}`、POST `/sources/{key}/sync`、POST `/public-artifacts/observations` | 看覆盖、更新时间及快照元数据和受控摘录。管理员手动同步，返回 202。分析员提交人工披露状态观察，保存到 analyst_metadata 来源。 |
+| 本地披露核查 | GET `/disclosure-reviews/coverage` | 已登录工作区成员可读，使用昂贵查询限额。按适用来源返回本地快照核查覆盖。 |
+| 模型分析 | GET `/model-profiles`、POST `/ai-runs`、GET `/ai-runs`、GET `/ai-runs/{id}`、POST `/ai-runs/{id}/reviews` | 模型配置读接口返回可用标识和版本。提交目标修订及证据，返回 202。查看运行与审阅历史，追加审阅结论。 |
+| 研究记录 | GET、POST `/research-tasks`，GET、PATCH `/research-tasks/{id}`，GET、POST `/research-tasks/{id}/results` | 更新任务要求锁版本。添加更正结果时提供 `supersedes_id`。 |
+| 趋势 | GET `/trends` | 输入 `from`、`to`、`timezone`、`bucket`、`metric`，可选 `ecosystem`、`component_id`、`severity`。指标为 `new_cves` 或 `updated_cves`。 |
+| 日报 | GET `/reports`、GET `/reports/{id}`、GET `/reports/{id}/revisions`、POST `/reports/generate`、POST `/reports/{id}/revisions`、POST `/reports/{id}/publish` | 生成请求包含日报日期与时区，返回 202。已存在日报的时区固定，冲突生成任务以类型化错误结束。读取详情时可带 `revision_id` 获取该日报的指定历史版本和证据。编辑草稿可引用已接受的相关 AI 运行。发布要求提供选定版本及 `If-Match`，原子写入通知任务。 |
+| 设置和通知 | GET、PATCH `/settings`，GET `/notifications`，POST `/notifications/{id}/retry` | 设置可由工作区成员读取。修改设置与查询、处理通知需管理员，重试命令返回 202。设置更新要求锁版本。人工重试必须记录已确认未发送的依据，沿用事件键并递增投递代数。 |
+| 通知回调 | POST `/integrations/n8n/delivery-status` | 专用 HMAC 身份。按事件键、投递代数和状态幂等确认，接受重复回调。 |
+| 任务 | GET `/jobs/{id}` | 管理员、发起人或具备关联对象访问权限的分析员可查看。返回状态、次数、可公开的错误码和结果引用。 |
+
+除登录、系统探针和签名集成入口外，默认会话必需。分析员可以查看共享工作区业务数据。工作区日程与通知开关随设置生效。来源注册和模型端点由受控部署配置加载，密钥存储见 [部署设计](DEPLOYMENT.md)。
+
+Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Phase 3 已开放中国公告查询、模型运行及审核、研究记录和趋势统计。国际列表、详情及中国列表、详情均返回 `disclosure_evidence[]`，每项包括 `kind`、`status`、`source_key`、`source_url` 和 `snapshot_id`；没有可用声明时返回空数组。此前已开放系统探针、会话、任务、仪表盘、CVE、公开材料和来源读取，组件读取与关注，以及管理员来源同步。快照端点返回来源地址、存储片段与上游记录的摘要及时间。首次同步范围和扫描进度由 `/sources` 的 `coverage` 和 `latest_job` 返回。单任务最多处理 12 批，`result_ref.complete=false` 时可发起新任务继续。管理员仍可通过 `POST /jobs/synthetic` 验证合成任务。其余路由按阶段实现。
+
+## 总览指标与修复核查队列
+
+`GET /dashboard` 在一次可重复读事务中返回 `data.metrics`、`data.remediation_queue`、实际的来源状态及最近漏洞。既有的顶层统计字段保留原格式。会话和昂贵查询限流沿用漏洞目录的约定。
+
+| metrics 字段 | 统计范围与空值 |
+| --- | --- |
+| `new_cves` | 国际目录中按本地首次入库时间落入所选自然日的 CVE 数。没有入库 CVE 且发现来源从未同步成功时返回 null。 |
+| `high_risk_cves` | 当前国际目录中有有效 CVSS、评分无来源分歧的 high 或 critical 漏洞数，排除已拒绝 CVE。首次采集前或已有记录却缺少可用评分时返回 null。 |
+| `new_poc_disclosures` | 按本地采集时间，计算首次出现明确 PoC「已报告」或「已公开」来源声明的公告数。同一公告的后续修订、同一快照的多条声明均只计一次。包含中国公告和国际来源的显式声明。未知类型的 EXP 引用标签和人工审核判断在详情中独立展示。尚无适用来源采集或核查记录时返回 null。 |
+| `open_research_tasks` | 当前工作区处于 open 或 in_review 的人工验证任务数。已关闭任务从计数中移除，空工作区为 0。 |
+
+自然日由 `date`、`timezone` 决定，响应提供含起始、不含截止的 UTC 边界。日内计数反映本地观测，源站历史覆盖见来源页。严重性和任务数在查看时计算。
+
+`new_poc_evidence[]` 返回该日最多八条首次披露快照，按首次本地观测时间倒序，每份公告只出现一次。每条附 `source_key`、`external_key` 和 `snapshot_id`，可通过快照详情核对来源。日内总数独立于八条的显示上限。
+
+`remediation_queue` 复用漏洞目录的 P1/P2 规则。优先级相同时按当前修订时间倒序、CVE 编号升序，最多返回八个 CVE。每项含 `cve_id`、`title`、`priority`、`watched_match`、`kev_status`、`cvss_score`、`score_conflicted`、`effective_at` 和 `open_task_id`。关注匹配要求启用关注且有可解析、已确认的受影响范围。CVSS 有分歧时详情保留各方声明。若已有核查任务，`open_task_id` 指向最近更新的 open 或 in_review 任务，否则为 null。读取队列不会创建任务。
+
+## 协议和失败处理
+
+- 成功的单资源响应含 `data`。列表含 `data`、`next_cursor`，游标为不透明令牌，绑定筛选和排序，使用稳定排序键与 ID。默认 25、上限 100。异步提交返回 `202` 和 `data.job_id`，附 `Location` 指向任务状态。趋势按半开窗口查询，起始日包含，截止日排除，最多 366 天。bucket 为 day 或 week。
+- 异步命令、发布、人工披露观察、追加审核与研究结果要求 `Idempotency-Key`。异步命令以操作类型、用户及资源作用域写入 `jobs.dedupe_key`，保存请求摘要。同步命令通过 `audit_events` 的专用幂等字段和唯一约束在业务事务内保存请求摘要及响应资源标识。相同键与摘要返回原结果，摘要不同返回 409。
+- 并发修改常规设置和研究任务使用版本 ETag 与 `If-Match`，过期返回 412，缺少前置条件返回 428。日报的当前草稿新增与发布也适用版本 ETag。
+- 错误信封含 `error.code`、`error.message`、`error.request_id`，字段校验可附脱敏后的 `error.details`。统一处理 400 业务输入错误、401 未认证、403 未授权、404 未找到、409 状态或幂等冲突、412 版本冲突、413 过大、422 校验失败、428 缺少前置条件、429 限流、500 未预期错误、503 依赖不可用。
+- 各业务路由适用默认用户与 IP 维度安全限流，登录、昂贵查询、异步操作及集成入口另有独立限额。限额、Redis 失败和代理边界见 [安全设计](SECURITY_DESIGN.md)。每个请求分配请求 ID 供链路追踪。
+
+## 本地披露核查
+
+两版 `disclosure_evidence[]` 的每一项另含 `evidence_location`、`fetched_at`、`upstream_updated_at`、`checked_at`、`parser_version`。采集时间、上游时间和本地核查时间分别取自该条证据的快照。升级后尚未回填的证据仍可读取，本地核查时间和规则版本为空。公告章节位置使用 `cna_references`、`bulletin_summary`、`bulletin_body`。旧记录只定位到 `snapshot_field` 或 `imported_observation`，无法识别的位置返回 null。
+
+中国公告的 `upstream_updated_at` 延用导入时的版本排序时间。若来源仅有发布日期，导入器以该日期的 UTC 零点表示。页面按“来源版本时间”展示。
+
+`/source-snapshots/{id}` 的 `disclosure_review` 包含字符串型 `parser_version`、`checked_at` 和该快照的 `observations[]`，每项仅含类型、状态和位置。空数组表示已检查且该快照没有披露声明，null 表示尚无核查记录。支持来源为 CVE Program、CNVD、CNNVD。中国公告的历史只展示当次快照的原生证据。
+
+`/disclosure-reviews/coverage` 的 `data[]` 每个适用来源一行，含 `source_key`、`reviewed_snapshots`、`total_snapshots`、`last_reviewed_at`、`parser_version`。总数包括本地已保存的历史快照。分子统计已达到当前核查规则版本的快照。空来源的两个计数为零，最近核查时间为 null。
+
+## 公告摘录与人工审核
+
+`GET /source-snapshots/{id}` 另返回 `disclosure_excerpts[]` 和 `analyst_observations[]`。每条可选摘录含 `id`、`field`、`value`、`locator`、`source_key`、`snapshot_id`。提交 `POST /ai-runs` 时指定 `agent_key=disclosure_suggestion`、`model_profile_key=workspace`、`snapshot_id`、`excerpt_id`、`excerpt_consent=true`，并提供幂等键。模型停用、摘录不可用返回 409，缺少同意或指定多个目标返回 422。
+
+`GET /ai-runs?agent_key=disclosure_suggestion&review_status=pending` 返回已完成且等待人工审核的建议。模型拒答或引文不匹配可返回未知分类，此类结果允许拒绝或标记需修改，采纳返回 409。传输失败的任务及错误码可从全部分析记录查看。
+
+`POST /ai-runs/{id}/reviews` 追加审核决定。已采纳的明确建议在两个目录的 `disclosure_evidence[]` 中携带 `attribution=analyst_review`、`run_id`、`review_id`、`reviewed_by` 与人工审核时间 `checked_at`。同一运行最近一次决定生效。当前目录只采纳当前来源快照的判断，中国公告历史只包含该次快照自身证据。来源规则核查仍在 `disclosure_review` 单独显示。
+
+## 漏洞目录的编号分页
+
+`GET /vulnerabilities` 和 `GET /china/advisories` 支持 `page`（从 1 开始）和 `limit`（默认 25，范围 1–100）。指定 `page` 时返回 `data` 和 `pagination`。例如，筛选后共有 26 条且每页 25 条时，第二页的元数据为 `{"page":2,"page_size":25,"total":26,"total_pages":2}`，`data` 含最后一条。页码超出末页时返回末页。空结果返回空数组，`page=1`、`total=0`、`total_pages=0`。`page` 与 `cursor` 同时出现返回 400。
+
+每次请求使用同一 PostgreSQL 可重复读快照统计匹配记录、读取当前页及披露来源，按目录原生编号倒序。后续翻页请求可见最新提交的数据和总数。未传 `page` 的调用沿用 `next_cursor` 协议。工作台两个漏洞目录可切换每页 10、25、50、100 条，提交筛选或更改每页条数均回到第一页。
+
+## 组件热点与持续工作流
+
+`GET /api/v1/component-hotspots?days=7` 支持 7 或 30 个滚动日，按当前版本修订的本地观察时间筛选。每个组件对明确关联的 CVE 去重，返回最多 20 项，附带高危数、关注状态和 UTC 窗口。
+
+`PATCH /api/v1/settings` 接受 `intel_auto_sync`、`auto_triage_enabled`。沿用管理员会话、CSRF、If-Match 及工作区审计。读取时 `auto_triage_ready` 表示已配置模型。管理员启用后，调度器按当前修订去重并复用分析任务的预算、证据快照、失败处理及审核流程。每日草稿的 `input_manifest.reviewed_analyses` 与 `verifications` 保留生成时选定的审核和结果 ID。

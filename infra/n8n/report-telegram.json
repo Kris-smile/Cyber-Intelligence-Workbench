@@ -1,0 +1,255 @@
+{
+  "name": "CIW · 已发布日报通知",
+  "nodes": [
+    {
+      "id": "f0755128-43e5-4b06-a388-4788b8e5cdf6",
+      "name": "Receive CIW event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ciw-report",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "da2732e0-ff11-4f10-b155-935500583789"
+    },
+    {
+      "id": "d86db1cc-5b91-4b74-894a-b49c6a6a06cd",
+      "name": "Verify event and sign claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst envelope = $input.first().json.body;\nconst key = $env.CIW_N8N_OUTBOUND_SECRET;\nif (!key || Buffer.byteLength(key) < 32 || !envelope || typeof envelope.event !== 'string' ||\n    Buffer.byteLength(envelope.event) > 4096 || typeof envelope.timestamp !== 'string' ||\n    !/^[0-9]{1,12}$/.test(envelope.timestamp) || Math.abs(Date.now()/1000 - Number(envelope.timestamp)) > 300 ||\n    typeof envelope.signature !== 'string' || !/^[a-f0-9]{64}$/.test(envelope.signature)) throw new Error('Invalid event');\nconst mac = crypto.createHmac('sha256', key).update(envelope.timestamp + '.' + envelope.event).digest();\nif (!crypto.timingSafeEqual(mac, Buffer.from(envelope.signature, 'hex'))) throw new Error('Invalid signature');\nconst event = JSON.parse(envelope.event);\nif (!/^report:[a-f0-9-]{36}$/.test(event.event_key) || !Number.isSafeInteger(event.generation) ||\n    event.generation < 1 || typeof event.title !== 'string') throw new Error('Invalid signed event');\nconst callback = {event_key: event.event_key, generation: event.generation, status: 'accepted'};\nconst body = JSON.stringify(callback);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst callbackKey = $env.CIW_N8N_CALLBACK_SECRET;\nif (!callbackKey || Buffer.byteLength(callbackKey) < 32) throw new Error('Missing CIW callback key');\nconst signature = crypto.createHmac('sha256', callbackKey).update(timestamp + '.' + body).digest('hex');\nreturn [{json: {event, body, timestamp, signature}}];"
+      }
+    },
+    {
+      "id": "8a23d61b-4404-448e-99a6-797790175d13",
+      "name": "Claim delivery in CIW",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CIW_CALLBACK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-CIW-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-CIW-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 8000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "f004b467-70ce-4378-9835-f9cee84a7e0c",
+      "name": "First claim",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1e97c7ff-b1a8-4692-a45d-9a9f44daaea8",
+              "leftValue": "={{ $json.data.send_allowed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2964d7db-b9fb-4aba-9209-e2d79efea296",
+      "name": "Send Telegram message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.CIW_TELEGRAM_CHAT_ID }}",
+        "text": "={{ $('Verify event and sign claim').first().json.event.title + ($('Verify event and sign claim').first().json.event.url ? '\\n' + $('Verify event and sign claim').first().json.event.url : '') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0cd59ce7-fb3b-482b-8dda-80589898b582",
+      "name": "Sign delivery result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst event = $('Verify event and sign claim').first().json.event;\nconst reply = $input.first().json;\nconst messageId = reply.result?.message_id ?? reply.message_id;\nconst callback = {event_key: event.event_key, generation: event.generation, status: 'unknown'};\nif (!reply.error && Number.isSafeInteger(messageId) && messageId > 0) {\n  callback.status = 'confirmed';\n  callback.provider_ref = String(messageId);\n}\nconst body = JSON.stringify(callback);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst key = $env.CIW_N8N_CALLBACK_SECRET;\nif (!key || Buffer.byteLength(key) < 32) throw new Error('Missing CIW callback key');\nconst signature = crypto.createHmac('sha256', key).update(timestamp + '.' + body).digest('hex');\nreturn [{json: {event, body, timestamp, signature}}];"
+      }
+    },
+    {
+      "id": "4e431220-4fad-4901-b15e-2bc3b6a7ae7f",
+      "name": "Record delivery result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CIW_CALLBACK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-CIW-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-CIW-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 8000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive CIW event": {
+      "main": [
+        [
+          {
+            "node": "Verify event and sign claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify event and sign claim": {
+      "main": [
+        [
+          {
+            "node": "Claim delivery in CIW",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim delivery in CIW": {
+      "main": [
+        [
+          {
+            "node": "First claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First claim": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram message": {
+      "main": [
+        [
+          {
+            "node": "Sign delivery result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign delivery result": {
+      "main": [
+        [
+          {
+            "node": "Record delivery result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "versionId": "986487b2-2d81-4637-ad2d-cb527f11f87d"
+}

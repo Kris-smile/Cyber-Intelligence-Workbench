@@ -1,0 +1,60 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "case_id": "cnvd-dotnet-disclosure",
+      "record_key": "CNVD-2026-50953",
+      "source_key": "cnvd",
+      "source_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/12/05e597f2f917428bb9e900d7f7e954a6.htm",
+      "locator": "bulletin_body",
+      "value": "漏洞技术细节与PoC已公开",
+      "label": {"kind": "poc", "status": "public"},
+      "label_origin": "reviewed_import",
+      "rule_observations": [{"kind": "poc", "status": "public"}]
+    },
+    {
+      "case_id": "cnvd-kernel-disclosure",
+      "record_key": "CNVD-2026-19044",
+      "source_key": "cnvd",
+      "source_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/7/8649fa4a46fa48fe9ac21e3778150e99.htm",
+      "locator": "bulletin_summary",
+      "value": "漏洞利用代码已公开",
+      "label": {"kind": "unknown", "status": "public"},
+      "label_origin": "provisional",
+      "rule_observations": []
+    },
+    {
+      "case_id": "cnvd-sharepoint-patch",
+      "record_key": "CNVD-2026-27933",
+      "source_key": "cnvd",
+      "source_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/7/cedf1de55e494a78ac4a72e08a3f4f2e.htm",
+      "locator": "bulletin_summary",
+      "value": "官方已发布更新补丁",
+      "label": {"kind": "unknown", "status": "unknown"},
+      "label_origin": "provisional",
+      "rule_observations": []
+    },
+    {
+      "case_id": "cnvd-foxmail-remediation",
+      "record_key": "CNVD-2025-06036",
+      "source_key": "cnvd",
+      "source_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/3/351f0efa5ab44c5c9e4f0e0230d67e68.htm",
+      "locator": "bulletin_body",
+      "value": "发布新版本修复该漏洞",
+      "label": {"kind": "unknown", "status": "unknown"},
+      "label_origin": "provisional",
+      "rule_observations": []
+    },
+    {
+      "case_id": "cnvd-log4j-patch",
+      "record_key": "CNVD-2021-95914",
+      "source_key": "cnvd",
+      "source_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2021/12/1765224440594380.htm",
+      "locator": "bulletin_summary",
+      "value": "官方已发布补丁修复该漏洞",
+      "label": {"kind": "unknown", "status": "unknown"},
+      "label_origin": "provisional",
+      "rule_observations": []
+    }
+  ]
+}

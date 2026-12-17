@@ -1,0 +1,100 @@
+{
+  "version": "1",
+  "dataset_sha256": "d24ac980130419ac3fdc4f0e36a95a7daa46a9f518ce48db84ecb49bc2ecc1b5",
+  "model": "Qwen2.5-0.5B-Instruct",
+  "profile_version": "fc3f26528654e297ee8ffbf0749de722408a64141ede7578e695d6db3c9a0709",
+  "prompt_version": "disclosure-1",
+  "started_at": "2026-12-17T19:11:01.809882+00:00",
+  "outcomes": {
+    "cnvd-dotnet-disclosure": {
+      "output": {
+        "schema_version": "1",
+        "snapshot_id": "0d56490e-9c5b-5f34-95c9-45b52697b097",
+        "excerpt_id": "065ddd04a6fde714acc3709bab2f19607083d61093b062a46929c560450779be",
+        "quote": "",
+        "kind": "unknown",
+        "status": "unknown"
+      },
+      "usage": {
+        "prompt_tokens": 508,
+        "completion_tokens": 147,
+        "total_tokens": 655
+      },
+      "error": null,
+      "fallback": "model_invalid_output",
+      "elapsed_seconds": 2.4468
+    },
+    "cnvd-kernel-disclosure": {
+      "output": {
+        "schema_version": "1",
+        "snapshot_id": "c7a73d1c-5d39-57dd-a80c-1d123d9e626f",
+        "excerpt_id": "6fc25546f435dc9f69bb0a3a0e76ab8b5a6c5aff23ad53a8b764014c7eeaf849",
+        "quote": "",
+        "kind": "unknown",
+        "status": "unknown"
+      },
+      "usage": {
+        "prompt_tokens": 502,
+        "completion_tokens": 134,
+        "total_tokens": 636
+      },
+      "error": null,
+      "fallback": "model_invalid_output",
+      "elapsed_seconds": 2.1801
+    },
+    "cnvd-sharepoint-patch": {
+      "output": {
+        "schema_version": "1",
+        "snapshot_id": "68c880a3-b22a-5397-945f-650551c15ca3",
+        "excerpt_id": "d44dac685d17118660a3277ae9470040261313511e560c0cc67897f89a753d3d",
+        "quote": "",
+        "kind": "unknown",
+        "status": "unknown"
+      },
+      "usage": {
+        "prompt_tokens": 508,
+        "completion_tokens": 146,
+        "total_tokens": 654
+      },
+      "error": null,
+      "fallback": "model_invalid_output",
+      "elapsed_seconds": 2.4207
+    },
+    "cnvd-foxmail-remediation": {
+      "output": {
+        "schema_version": "1",
+        "snapshot_id": "3371aa60-0088-5cc8-96e3-bc2df7e46a81",
+        "excerpt_id": "d4046dfc17e8408884e2214da34e5b6b42c0fa047eb07861e1857740de4e9e89",
+        "quote": "",
+        "kind": "unknown",
+        "status": "unknown"
+      },
+      "usage": {
+        "prompt_tokens": 505,
+        "completion_tokens": 76,
+        "total_tokens": 581
+      },
+      "error": null,
+      "fallback": "model_invalid_output",
+      "elapsed_seconds": 1.2568
+    },
+    "cnvd-log4j-patch": {
+      "output": {
+        "schema_version": "1",
+        "snapshot_id": "3d106c14-b73a-514a-90c7-bcef33bac94c",
+        "excerpt_id": "8759681257da72eee6b330d357c9d100f4f90a11969d7fb734eeb7dffaa8dc21",
+        "quote": "",
+        "kind": "unknown",
+        "status": "unknown"
+      },
+      "usage": {
+        "prompt_tokens": 501,
+        "completion_tokens": 130,
+        "total_tokens": 631
+      },
+      "error": null,
+      "fallback": "model_invalid_output",
+      "elapsed_seconds": 1.986
+    }
+  }
+}

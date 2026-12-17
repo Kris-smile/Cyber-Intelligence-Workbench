@@ -1,0 +1,97 @@
+name: ciw
+
+x-api: &api
+  build: ../../apps/api
+  environment: &api-env
+    CIW_DB_HOST: postgres
+    CIW_DB_USER: ciw_app
+    CIW_DB_PASSWORD: ${CIW_DB_PASSWORD:?set CIW_DB_PASSWORD}
+    CIW_REDIS_URL: redis://redis:6379/0
+    CIW_BROKER_URL: redis://redis:6379/1
+    CIW_WEB_ORIGIN: ${CIW_WEB_ORIGIN:-http://localhost:5173,http://localhost:8000}
+    CIW_COOKIE_SECURE: ${CIW_COOKIE_SECURE:-false}
+    CIW_INTEL_AUTO_SYNC: ${CIW_INTEL_AUTO_SYNC:-false}
+    CIW_AI_ENABLED: ${CIW_AI_ENABLED:-false}
+    CIW_AI_ENDPOINT: ${CIW_AI_ENDPOINT:-}
+    CIW_AI_MODEL: ${CIW_AI_MODEL:-}
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    environment:
+      POSTGRES_USER: ciw_owner
+      POSTGRES_PASSWORD: ${CIW_DB_OWNER_PASSWORD:?set CIW_DB_OWNER_PASSWORD}
+      POSTGRES_DB: ciw
+      CIW_DB_PASSWORD: ${CIW_DB_PASSWORD:?set CIW_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ciw_owner", "-d", "ciw"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7.4.5-bookworm
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    <<: *api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *api-env
+      CIW_DB_USER: ciw_owner
+      CIW_DB_PASSWORD: ${CIW_DB_OWNER_PASSWORD:?set CIW_DB_OWNER_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    environment:
+      <<: *api-env
+      CIW_N8N_WEBHOOK_URL: ${CIW_N8N_WEBHOOK_URL:-}
+      CIW_PUBLIC_BASE_URL: ${CIW_PUBLIC_BASE_URL:-}
+      CIW_N8N_WORKER_KEY_PRESENT: "${CIW_N8N_OUTBOUND_SECRET:+1}"
+      CIW_N8N_CALLBACK_SECRET: ${CIW_N8N_CALLBACK_SECRET:-}
+    ports:
+      - "127.0.0.1:${CIW_HTTP_PORT:-8000}:8000"
+    depends_on: &runtime-depends
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  worker:
+    <<: *api
+    environment:
+      <<: *api-env
+      CIW_N8N_WEBHOOK_URL: ${CIW_N8N_WEBHOOK_URL:-}
+      CIW_N8N_OUTBOUND_SECRET: ${CIW_N8N_OUTBOUND_SECRET:-}
+      CIW_PUBLIC_BASE_URL: ${CIW_PUBLIC_BASE_URL:-}
+      CIW_AI_API_KEY: ${CIW_AI_API_KEY:-}
+    command: ["celery", "-A", "ciw.worker:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on: *runtime-depends
+
+  scheduler:
+    <<: *api
+    command: ["python", "-m", "ciw.scheduler"]
+    depends_on: *runtime-depends
+
+volumes:
+  pgdata:
+  redisdata:

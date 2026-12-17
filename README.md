@@ -1,0 +1,89 @@
+# Cyber Threat Intelligence & Vulnerability Workbench
+
+CIW 是面向安全研究、渗透测试和漏洞分析人员的本地优先漏洞情报工作台。首批覆盖 Java、PHP 组件，提供 CVE 与公开 PoC / EXP 状态追踪、研究排序、AI 辅助分析、人工验证记录及中文日报。
+
+**CIW v1.0 产品规划已接入现有工作台。** 总览和九个业务模块共用一个本地工作区。总览按浏览器时区显示新增 CVE、当前高危 CVE、首次明确报告 PoC 的公告和待核查任务，可直接打开来源快照或登记补丁核查任务。 漏洞情报分为国际版和中国版。国际版按 CVE 检索，中国版保留 CNVD、CNNVD 原生编号及公告明示的 CVE 映射。两个列表都在 PoC/EXP 列标注披露状态及报告该状态的公告，缺少证据时显示“未知”。
+
+## 本地启动
+
+先确认 `docker info` 能连接 Docker Engine，`docker compose version` 可用，Node.js 版本与 `.nvmrc` 一致。
+
+```bash
+cp -n .env.example .env
+```
+
+在 `.env` 分别填写 `CIW_DB_PASSWORD` 和 `CIW_DB_OWNER_PASSWORD`。使用两个不同的强口令。首次启动时数据库使用这些口令初始化持久卷。
+
+```bash
+docker compose --env-file .env -f infra/compose/compose.yaml up --build --wait
+docker compose --env-file .env -f infra/compose/compose.yaml exec api python -m ciw.bootstrap
+cd apps/web
+npm ci
+npm run dev
+```
+
+打开 [本地工作台](http://localhost:5173)，使用刚创建的管理员账号登录。健康检查可通过 [就绪端点](http://localhost:8000/health/ready) 查看。改动 API 端口时同步设置 `CIW_API_TARGET` 和 `CIW_WEB_ORIGIN`。Docker 镜像代理与本地故障排查见 [部署设计](docs/DEPLOYMENT.md)。
+
+## 同步公开情报
+
+首次登录后，从「自动化工作流」选择要同步的来源，然后在「漏洞情报」和「组件」查看结果。CVE Program 从最近一次官方增量起步，CISA KEV 同步完整目录，GitHub Advisory Database 首次同步最近 30 天内 Maven、Composer 的已审阅公告。任务达到批次上限时，可点「继续同步」从已保存的游标恢复。
+
+NVD 首次采最近 7 天修改的 CVE，OSV 首次采最近 7 天的 Maven、Packagist 公告。FIRST EPSS 每日为已入库的 CVE 补充带日期的概率和百分位。历史范围与增量窗口见[来源目录](docs/DATA_SOURCE_CATALOG.md)。
+
+在「系统设置」开启“按来源周期自动采集”和“每天生成前一日的草稿”。首次部署时，采集开关继承 `CIW_INTEL_AUTO_SYNC`，在界面保存后的选择优先。调度器和 Worker 随 Compose 运行。配置模型后，管理员可启用自动研判，系统每 5 分钟检查最近 24 小时内修订的 P1/P2 记录，每轮最多提交 4 条，与人工分析共用每日 30 次预算。结果在 AI 分析中心审核。
+
+在「组件情报中心 → 热点排行」切换 7 天 / 30 天，查看关联组件、CVE 数与高危数。从总览的优先核查队列打开任务，记录补丁、资产或配置证据。离线容器支持核对 CycloneDX 清单内的确切组件版本。日报自动引用入选修订的已采纳 AI 摘要和当日验证记录。[离线实验室](docs/LAB.md)
+
+### 中国公告与分析
+
+在项目根目录执行以下命令，导入两条已核实的 CNVD 公告。重复执行会复用快照。CNNVD 支持经复核的本地文件导入，初始数据为空。来源覆盖、原文链接和文件格式见[中国情报来源](docs/CHINA_SOURCES.md)。
+
+```bash
+docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python -m ciw.china_import --curated
+```
+
+打开[国际版](http://localhost:5173/#/vulnerabilities)或[中国版](http://localhost:5173/#/vulnerabilities/china)。从研究记录登记 CVE 对应的补丁、配置或资产核查结果，在趋势分析中查看本地首次观察和更新的 CVE。AI 分析中心支持 CVE 修订研判、公开材料修订的脱敏静态审阅与人工审核。从来源快照选择一条符合条件的公告摘录，可提交披露建议。分析员在[披露建议待审队列](http://localhost:5173/#/ai-runs/disclosure-queue)核对引文，采纳后两个目录标注“人工确认”并保留审核记录。模型默认关闭，配置方式见[部署设计](docs/DEPLOYMENT.md)。 本机真实模型的五条公告实测、原文和复核命令见[披露建议评估](docs/DISCLOSURE_EVALUATION.md)。
+
+## 分页、日报与通知
+
+两个漏洞目录的页脚显示筛选后总数、当前页与总页数，可选择每页 10、25、50 或 100 条。打开漏洞详情可以核对披露声明、来源公告及所属快照。CVE Program、CNVD、CNNVD 的新快照在入库时核查，来源页显示已核查 / 已保存快照数。旧库可使用本地 CLI 补录核查标记。见[PoC/EXP 维护说明](docs/DISCLOSURE_COLLECTION.md)。
+
+在[每日情报日报](http://localhost:5173/#/reports)选择日期和时区，生成中文草稿。校阅后可保存新版本并发布。[系统设置](http://localhost:5173/#/settings)可设置生成上一自然日日报的时间，日程与 Telegram 通知初始关闭。接入可选通知服务见[n8n 配置](docs/NOTIFICATIONS.md)。
+
+## 验证
+
+```bash
+# 项目根目录
+cd apps/api
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --require-hashes -r requirements-test.txt
+python -m pytest -q
+
+# 项目根目录另开终端
+cd apps/web
+npm ci
+npm run build
+npm test
+npx playwright install --with-deps chromium
+npm run test:e2e
+```
+
+Playwright 使用运行中的后端与专用测试账号，运行前通过 `CIW_E2E_LOGIN`、`CIW_E2E_PASSWORD` 提供该账号。若要启用 Pytest 的实际任务集成测试，同时设置 `CIW_IT_URL=http://localhost:8000` 并使用测试管理员。
+
+## 环境与技术栈
+
+| 层 | 技术 |
+| --- | --- |
+| 前端 | React、TypeScript、Vite、Tailwind CSS、shadcn/ui、ECharts |
+| 后端 | Python、FastAPI、Pydantic、SQLAlchemy 2、Alembic |
+| 数据与任务 | PostgreSQL、Redis、Celery |
+| 模型与集成 | 可配置模型 API、模块化 Agent、n8n、Telegram |
+| 开发和部署 | Ubuntu 24.04 WSL、本地 Docker Compose、后续 VPS Docker Compose |
+| 测试 | Pytest、Vitest、Playwright |
+
+## 项目文档
+
+- [协作约定](AGENTS.md)、[目标](GOALS.md)、[阶段计划](PLANS.md)、[提示词规范](PROMPTS.md)
+- [产品需求](docs/PRD.md)、[系统架构](docs/SYSTEM_ARCHITECTURE.md)、[数据库设计](docs/DATABASE_DESIGN.md)、[API 设计](docs/API_DESIGN.md)
+- [安全设计](docs/SECURITY_DESIGN.md)、[数据源目录](docs/DATA_SOURCE_CATALOG.md)、[AI Agent 设计](docs/AI_AGENT_DESIGN.md)、[部署设计](docs/DEPLOYMENT.md)

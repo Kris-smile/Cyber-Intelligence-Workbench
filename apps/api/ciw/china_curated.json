@@ -1,0 +1,21 @@
+[
+  {
+    "source_key": "cnvd",
+    "native_id": "CNVD-2025-06036",
+    "title": "Foxmail 邮件客户端跨站脚本攻击漏洞",
+    "published_at": "2025-04-10",
+    "canonical_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/3/351f0efa5ab44c5c9e4f0e0230d67e68.htm",
+    "cve_id": null,
+    "disclosures": []
+  },
+  {
+    "source_key": "cnvd",
+    "native_id": "CNVD-2026-50953",
+    "title": "Microsoft .NET Framework 远程代码执行漏洞",
+    "published_at": "2026-12-11",
+    "canonical_url": "https://www.cert.org.cn/portal/yjtb/ldtb/2026/12/05e597f2f917428bb9e900d7f7e954a6.htm",
+    "cve_id": "CVE-2026-142748",
+    "disclosures": [{"kind": "poc", "status": "public", "evidence_location": "bulletin_body"}],
+    "disclosure_excerpt": {"locator": "bulletin_body", "value": "漏洞技术细节与PoC已公开"}
+  }
+]
