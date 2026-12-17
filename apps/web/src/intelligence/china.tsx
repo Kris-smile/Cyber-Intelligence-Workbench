@@ -1,15 +1,19 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { ApiError, type Session } from "../api";
 import { Button } from "../components/button";
-import { formText } from "./commands";
+import { formText, useCommand } from "./commands";
+import { ObservationFields } from "./observation-fields";
 import type { DisclosureEvidence } from "./contracts";
 import { AdvisoryLink, DisclosureCell, DisclosureDetails } from "./editions";
-import { DataView, Definition, Empty, Section, queryString, time, useData } from "./shared";
+import { Badge, DataView, Definition, Empty, ErrorNotice, Section, queryString, time, useData } from "./shared";
 import { CatalogPager, useCatalogPagination } from "./catalog-pagination";
 
 type Bulletin = { native_id: string; title: string; source_key: string; canonical_url: string; cve_id: string | null;
   published_at: string | null; fetched_at: string; snapshot_id: string; disclosure_evidence: DisclosureEvidence[] };
 type Detail = Bulletin & { history: Bulletin[] };
+type LocalObservation = { id: string; snapshot_id: string; recorded_by: string; observed_at: string;
+  method_kind: string; outcome: string; environment_summary: string; evidence_summary: string };
 
 
 export function ChinaView() {
@@ -44,7 +48,48 @@ export function ChinaView() {
   </>;
 }
 
-export function ChinaDetail({ id }: { id: string }) {
+function BulletinObservations({ bulletin, session, refreshBulletin }: {
+  bulletin: Bulletin; session: Session; refreshBulletin: () => void;
+}) {
+  const path = "/china/advisories/" + encodeURIComponent(bulletin.native_id) + "/observations";
+  const [refresh, setRefresh] = useState(0);
+  const observations = useData<LocalObservation[]>(path, refresh);
+  const command = useCommand(session);
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const saved = await command.submit<LocalObservation>(path, {
+      snapshot_id: bulletin.snapshot_id, method_kind: formText(values, "method"),
+      observed_at: new Date(formText(values, "observed")).toISOString(), outcome: formText(values, "outcome"),
+      evidence_summary: formText(values, "evidence"), environment_summary: formText(values, "environment"),
+    });
+    if (saved) { form.reset(); setRefresh(n => n + 1); }
+  }
+  return <Section title="公告核查记录">
+    <DataView state={observations} onRetry={() => setRefresh(n => n + 1)}>{({ data }) =>
+      data.length ? <ul className="ciw-observations">{data.map(row => <li key={row.id}>
+        <strong>{time(row.observed_at)}</strong><Definition values={[
+          ["方法", <Badge value={row.method_kind} />], ["结果", <Badge value={row.outcome} />],
+          ["环境", row.environment_summary], ["证据摘要", row.evidence_summary], ["记录人", row.recorded_by],
+          ["依据", <a href={`#/source-snapshots/${encodeURIComponent(row.snapshot_id)}`}>查看当时的公告快照</a>],
+        ]} />
+      </li>)}</ul> : <Empty>此公告暂无本地核查记录。</Empty>
+    }</DataView>
+    <details className="ciw-expand"><summary>登记公告核查</summary>
+      <form className="ciw-form" onSubmit={add}>
+        <ObservationFields />
+        <Button className="ciw-primary" disabled={command.pending}>保存核查记录</Button>
+        {command.error instanceof ApiError && command.error.status === 409
+          ? <p role="alert">请刷新并核对当前公告版本，再登记观察。
+              <button className="ciw-text-link" type="button" onClick={refreshBulletin}>刷新公告</button></p>
+          : command.error !== undefined && <ErrorNotice error={command.error} />}
+      </form>
+    </details>
+  </Section>;
+}
+
+export function ChinaDetail({ id, session }: { id: string; session: Session }) {
   const [refresh, setRefresh] = useState(0);
   const state = useData<Detail>("/china/advisories/" + encodeURIComponent(id), refresh);
   return <DataView state={state} onRetry={() => setRefresh((n) => n + 1)}>{({ data }) => <>
@@ -52,8 +97,13 @@ export function ChinaDetail({ id }: { id: string }) {
       ["中国漏洞编号", data.native_id], ["CVE 映射", data.cve_id ?? "来源未列 CVE"],
       ["公告来源", <AdvisoryLink source={data.source_key} url={data.canonical_url} />],
       ["发布日期", data.published_at], ["本地采集", time(data.fetched_at)],
-    ]} /></Section>
+    ]} />
+      <a className="ciw-text-link" download href={`/api/v1/china/advisories/${encodeURIComponent(data.native_id)}/research-report.md`}>
+        下载研究报告（Markdown）
+      </a>
+    </Section>
     <DisclosureDetails items={data.disclosure_evidence} />
+    <BulletinObservations bulletin={data} session={session} refreshBulletin={() => setRefresh(n => n + 1)} />
     <Section title="来源历史">
       <div className="ciw-table-wrap"><table className="ciw-table"><thead><tr><th>采集时间</th><th>标题</th><th>公告标注的 CVE</th><th>PoC/EXP</th><th>来源快照</th></tr></thead>
         <tbody>{data.history.map((row) => <tr key={row.snapshot_id}><td>{time(row.fetched_at)}</td><td>{row.title}</td><td>{row.cve_id ?? "来源未列 CVE"}</td>

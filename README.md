@@ -50,6 +50,20 @@ docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python 
 
 在[每日情报日报](http://localhost:5173/#/reports)选择日期和时区，生成中文草稿。校阅后可保存新版本并发布。[系统设置](http://localhost:5173/#/settings)可设置生成上一自然日日报的时间，日程与 Telegram 通知初始关闭。接入可选通知服务见[n8n 配置](docs/NOTIFICATIONS.md)。
 
+## 每日选题与研究知识库
+
+打开[研究选题速览](http://localhost:5173/#/reports/research-digest)。默认查看最近 48 小时内本地已观察且上游确有更新的公告，可切换 72 小时，或取消上游时间筛选查看本地补录。勾选“仅看窗口内首次披露”可按来源公布的披露日期选题。旧漏洞的近期修订仍能在默认视图查看。按漏洞聚合时保留国内公告原生编号和明示映射。每条分列 PoC、EXP、类型未注明的来源声明，可核对公告、快照、公开或撤回状态。NVD 的 Exploit 标签只支持“来源提及、类型未注明”。页面可下载当前条件下排名前 15 条的 Markdown。
+
+国际或中国版漏洞详情可下载研究报告，包含来源声明、危害、影响范围、本地观察与更正历史。缺少明确 CVE 对应关系的中国公告单独出报告。国际版支持按修订下载 JSON 规则，用离线核查器匹配自有资产清单。带漏洞编号的结果导入时会校验当前任务的 CVE。[清单核查说明](docs/LAB.md)
+
+CVE 核查任务和已登记观察的中国公告都能在研究知识库找到。支持按漏洞编号、公告标题或任务标题检索。从中国公告详情可直接登记补丁、配置或资产核查，记录绑定当时的快照。CVE 档案另提供最近任务及资产清单规则。[研究知识库](http://localhost:5173/#/research-tasks/library)
+
+启用日报日程后，调度器在工作区每日设定时间到达后，将当日 48 小时选题精选写入 Compose 的 `digest_archive` 私有卷。文件名按工作区日期，同日首次成功写入后保留。自然日日报草稿继续使用数据库版本历史。要把一份已归档速览复制到当前目录：
+
+```sh
+docker compose --env-file .env -f infra/compose/compose.yaml cp scheduler:/home/ciw/security-digest/YYYY-MM-DD.md .
+```
+
 ## 验证
 
 ```bash

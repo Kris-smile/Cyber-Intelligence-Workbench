@@ -16,6 +16,8 @@ from ciw.intel_schema import (
 def advisory_url(key, record_key):
     if key == "cve_program" and re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,23}", record_key):
         return f"https://www.cve.org/CVERecord?id={record_key}"
+    if key == "nvd" and re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,23}", record_key):
+        return f"https://nvd.nist.gov/vuln/detail/{record_key}"
     if key == "github_advisory" and re.fullmatch(r"GHSA-[a-z0-9]{4}(?:-[a-z0-9]{4}){2}", record_key):
         return f"https://github.com/advisories/{record_key}"
     return None
@@ -23,7 +25,7 @@ def advisory_url(key, record_key):
 
 def claim_observation(value, locator):
     location = {"/containers/cna/references": "cna_references",
-                "/disclosure_status": "snapshot_field"}.get(locator)
+                "/references": "nvd_references", "/disclosure_status": "snapshot_field"}.get(locator)
     return {"kind": value.get("kind", "unknown"), "status": value["status"],
             "evidence_location": location}
 

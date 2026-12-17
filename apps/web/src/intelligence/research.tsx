@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import type { Session } from "../api";
 import { Button } from "../components/button";
+import { ObservationFields } from "./observation-fields";
 import { formText, useCommand } from "./commands";
 import { Badge, DataView, Definition, Empty, ErrorNotice, ListPager, Section, queryString, time, useData, usePagination } from "./shared";
 
@@ -53,7 +54,7 @@ export function ResearchDetail({ id, session }: { id: string; session: Session }
   const task = useData<Task>(path, refresh, true);
   const results = useData<Result[]>(`${path}/results${queryString({ cursor: pager.cursor })}`, refresh);
   const reload = () => setRefresh((n) => n + 1);
-  async function importInventory(event: ChangeEvent<HTMLInputElement>) {
+  async function importInventory(event: ChangeEvent<HTMLInputElement>, cve: string) {
     const input = event.currentTarget;
     const file = input.files?.[0];
     const form = input.form;
@@ -62,6 +63,10 @@ export function ResearchDetail({ id, session }: { id: string; session: Session }
       if (file.size > 16384) throw new Error();
       const value = JSON.parse(await file.text());
       if (input.files?.[0] !== file || !form.isConnected) return;
+      if (value?.cve_id !== undefined && value.cve_id !== cve) {
+        setImportMessage("文件中的漏洞编号与当前研究任务不同，请核对后重新选择。");
+        return;
+      }
       if (value.schema_version !== "ciw-inventory-1" || value.method_kind !== "inventory"
           || !["confirmed", "failed", "inconclusive"].includes(value.outcome)
           || typeof value.observed_at !== "string" || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value.observed_at)
@@ -121,13 +126,9 @@ export function ResearchDetail({ id, session }: { id: string; session: Session }
     {data.status !== "closed" && <Section title={correction ? "更正验证记录" : "追加验证记录"}>
       {correction && <p>所选记录 <code>{correction}</code> <button className="ciw-text-link" onClick={() => setCorrection("")}>取消更正</button></p>}
       <form className="ciw-form" onSubmit={add}>
-        <label>导入离线清单核查结果<input type="file" accept=".json,application/json" onChange={importInventory} /></label>
+        <label>导入离线清单核查结果<input type="file" accept=".json,application/json" onChange={event => importInventory(event, data.cve_id)} /></label>
         {importMessage && <p role="status">{importMessage}</p>}
-        <label>验证方法<select name="method"><option value="patch">补丁核查</option><option value="configuration">配置核查</option><option value="inventory">资产盘点</option></select></label>
-        <label>观察时间<input name="observed" type="datetime-local" step="1" onChange={() => setImportedTime("")} required /></label>
-        <label>环境摘要<textarea required name="environment" maxLength={1800} /></label>
-        <label>验证结果<select name="outcome"><option value="inconclusive">证据不足</option><option value="confirmed">已确认</option><option value="failed">未通过</option></select></label>
-        <label>证据摘要<textarea required name="evidence" maxLength={2400} /></label>
+        <ObservationFields onObservedChange={() => setImportedTime("")} />
         <Button className="ciw-primary" disabled={command.pending}>保存记录</Button>
         {command.error !== undefined && <ErrorNotice error={command.error} />}
       </form>

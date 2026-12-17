@@ -8,17 +8,25 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Date, cast, exists, func, select, update
 
+from ciw.china_api import current_query, record
+from ciw.china_schema import china_observations
+from ciw.china_import import NATIVE_IDS
+from ciw.native_observations import native_observations
 from ciw.config import engine
 from ciw.intel_api import (CVE_PATTERN, Cursor, IdempotencyKey, Limit, SEVERITIES, Session,
                           expensive, one, page)
-from ciw.intel_schema import affected_ranges, component_watches, components, vulnerabilities, vulnerability_revisions
+from ciw.intel_schema import affected_ranges, component_watches, components, data_sources, source_records, vulnerabilities, vulnerability_revisions
+from ciw.research_export import router as export_router
+from ciw.research_library import router as library_router
 from ciw.research_schema import research_results, research_tasks
 from ciw.schema import audit_events
 
 router = APIRouter(prefix="/api/v1", tags=["research"])
+router.include_router(export_router)
+router.include_router(library_router)
 TaskStatus = Literal["open", "in_review", "closed"]
 tasks = research_tasks.c
 results = research_results.c
@@ -39,13 +47,27 @@ class TaskChange(StrictForm):
     status: TaskStatus
 
 
-class ResultInput(StrictForm):
+class VerificationInput(StrictForm):
     method_kind: Literal["patch", "configuration", "inventory"]
     environment_summary: Annotated[str, Field(min_length=1, max_length=1800)]
     observed_at: AwareDatetime
     outcome: Literal["confirmed", "inconclusive", "failed"]
     evidence_summary: Annotated[str, Field(min_length=1, max_length=2400)]
+
+
+class ResultInput(VerificationInput):
     supersedes_id: UUID | None = None
+
+
+class NativeObservationInput(VerificationInput):
+    snapshot_id: UUID
+
+    @field_validator("environment_summary", "evidence_summary")
+    @classmethod
+    def valid_text(cls, value):
+        if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+            raise ValueError("unsupported control character")
+        return value
 
 
 def task_row(connection, task_id, *, lock=False):
@@ -73,6 +95,45 @@ def audit(connection, actor, request, action, resource_type, resource_id, detail
         id=uuid4(), actor_user_id=actor, request_id=request.state.request_id,
         action=action, object_type=resource_type, object_id=resource_id, safe_details=details, **idem,
     ))
+
+
+@router.get("/china/advisories/{native_id}/observations", dependencies=[Depends(expensive)])
+def list_native_observations(native_id: str):
+    with engine().connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        bulletin = one(conn, current_query.where(record.external_key == native_id.upper()), "advisory_not_found")
+        return native_observations(conn, bulletin["id"])
+
+
+@router.post("/china/advisories/{native_id}/observations", status_code=201)
+def add_native_observation(native_id: str, body: NativeObservationInput, current: Session,
+                           key: IdempotencyKey, request: Request):
+    user = current[0]
+    if user["role"] not in {"admin", "analyst"}:
+        raise HTTPException(403, "analyst_required")
+    # Stable per native identifier, even if the associated CVE or source snapshot changes.
+    key_id = native_id.upper()
+    source_key = key_id.partition("-")[0].lower()
+    if source_key not in NATIVE_IDS or not NATIVE_IDS[source_key].fullmatch(key_id):
+        raise HTTPException(404, "advisory_not_found")
+    scope = f"{user['id']}:china.observation:{key_id}"
+    with engine().begin() as conn:
+        digest, observation_id = replay(conn, scope, key, body)
+        if observation_id:
+            return {"data": one(conn, select(china_observations).where(china_observations.c.id == observation_id),
+                                "observation_not_found")}
+        # Serialize against the importer's current_snapshot_id update for this source record.
+        target = select(record.current_snapshot_id).select_from(source_records.join(data_sources)).where(
+            data_sources.c.key == source_key, record.external_key == key_id, record.active)
+        bulletin = one(conn, target.with_for_update(of=source_records), "advisory_not_found")
+        if bulletin["current_snapshot_id"] != body.snapshot_id:
+            raise HTTPException(409, "advisory_snapshot_changed")
+        observation_id = uuid4()
+        saved = conn.execute(china_observations.insert().values(id=observation_id, recorded_by=user["id"],
+                            **body.model_dump()).returning(china_observations)).mappings().one()
+        audit(conn, user["id"], request, "china.observation", "china_observation", observation_id,
+              {"snapshot_id": str(body.snapshot_id)}, idem_scope=scope, idem_key=key, request_hash=digest,
+              response_ref={"id": str(observation_id)})
+    return {"data": dict(saved)}
 
 
 @router.get("/research-tasks")

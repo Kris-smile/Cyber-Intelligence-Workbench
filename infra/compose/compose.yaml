@@ -89,9 +89,15 @@ services:
 
   scheduler:
     <<: *api
+    environment:
+      <<: *api-env
+      CIW_DIGEST_ARCHIVE_DIR: /home/ciw/security-digest
+    volumes:
+      - digest_archive:/home/ciw/security-digest
     command: ["python", "-m", "ciw.scheduler"]
     depends_on: *runtime-depends
 
 volumes:
+  digest_archive:
   pgdata:
   redisdata:

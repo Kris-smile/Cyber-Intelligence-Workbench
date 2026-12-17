@@ -1,0 +1,102 @@
+import { expect, test } from "@playwright/test";
+
+const cve = "CVE-2099-10001";
+const when = "2099-09-17T08:00:00Z";
+const published = "2099-01-01T00:00:00Z";
+const disclosure = {
+  kind: "poc", status: "public", source_key: "cnvd", source_url: "https://www.cnvd.org.cn/",
+  snapshot_id: "fixture-source", fetched_at: when, upstream_updated_at: published,
+};
+const entry = {
+  identifier: cve, cve_id: cve, title: "合成组件公告", severity: "high", cvss_score: 7.4, score_conflicted: true,
+  kev_status: "unknown", observed_at: when, upstream_updated_at: when, published_at: published, source_key: "cnvd",
+  snapshot_id: "fixture-source", observations: [disclosure, { ...disclosure, kind: "unknown", status: "reported" }],
+  source_url: "https://www.cnvd.org.cn/", recent_upstream: false, watched_component: true,
+  changes: ["advisory_update", "disclosure_change"], components: [{ ecosystem: "maven", namespace: "org.example", name: "fixture",
+    raw_range: "< 2.0", status: "asserted" }], more_components: false, detail_path: `#/vulnerabilities/${cve}`,
+};
+
+test("rolling briefing keeps disclosure kinds and timestamps distinct across windows and pagination", async ({ page }) => {
+  await page.route("**/api/v1/**", async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const reply = (data: unknown) => route.fulfill({ json: { data } });
+    if (path === "/api/v1/session") return reply({ user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" });
+    if (path === "/api/v1/research-digest") {
+      const hours = Number(url.searchParams.get("hours")), n = Number(url.searchParams.get("page"));
+      const publishedOnly = url.searchParams.get("published_only") === "true";
+      const current = publishedOnly ? { ...entry, published_at: "2099-09-16" } : entry;
+      const items = hours === 72 ? [] : [n === 1 ? current : { ...entry, identifier: "CNVD-2099-12345", cve_id: null,
+        title: "原生编号公告", detail_path: "#/vulnerabilities/china/CNVD-2099-12345", observations: [] }];
+      return reply({ hours, window_start: "2099-09-15T08:00:00Z", window_end: when, page: n, page_size: 15,
+        total: hours === 72 ? 0 : 16, total_pages: hours === 72 ? 0 : 2, items });
+    }
+    if (path === "/api/v1/settings") return reply({timezone: "Asia/Shanghai"});
+    if (path === "/api/v1/reports") return reply([]);
+    if (path.endsWith("/revisions")) return reply([{ id: "r1", revision_no: 1, ...entry }]);
+    if (path.endsWith(cve)) return reply({ ...entry, field_provenance: {}, claims: [], ranges: [], artifacts: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto("/#/reports");
+  await page.getByRole("link", { name: "研究选题速览" }).click();
+  await expect(page.getByRole("heading", { name: "研究选题速览" })).toBeVisible();
+  const article = page.getByRole("article");
+  await expect(article).toContainText("PoC 已披露");
+  await expect(article).toContainText("EXP 未知");
+  await expect(article).toContainText("类型未注明 已报告");
+  await expect(article).toContainText("来源分歧");
+  await expect(article).toContainText("命中关注组件");
+  await expect(article.locator("footer").getByRole("link", { name: "CNVD", exact: true })).toHaveAttribute("href", "https://www.cnvd.org.cn/");
+  await expect(article).toContainText("披露声明变化");
+  await article.getByText("核对披露证据", { exact: false }).click();
+  await expect(article.getByRole("link", { name: "来源快照" }).first()).toHaveAttribute("href", "#/source-snapshots/fixture-source");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByRole("link", { name: "CNVD-2099-12345" })).toHaveAttribute("href", "#/vulnerabilities/china/CNVD-2099-12345");
+  const firstPublication = page.getByLabel("仅看窗口内首次披露");
+  await expect(firstPublication).not.toBeChecked();
+  const filtered = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname.endsWith("/research-digest") && url.searchParams.get("published_only") === "true"
+      && url.searchParams.get("recent_only") === "true" && url.searchParams.get("page") === "1";
+  });
+  await firstPublication.check();
+  await filtered;
+  await expect(article.locator("footer")).toContainText("首次披露 2099-09-16");
+  await expect(article.locator("footer")).toContainText("上游修订");
+  await expect(article.locator("footer")).toContainText("本地观察");
+  await page.getByRole("button", { name: "最近 72 小时" }).click();
+  await expect(page.getByRole("link", { name: /下载本期精选/ })).toHaveAttribute("href", "/api/v1/research-digest.md?hours=72&recent_only=true&published_only=true");
+  await expect(page.getByText("该窗口内暂无已入库的漏洞变化。", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "最近 48 小时" }).click();
+  await page.getByRole("link", { name: cve, exact: true }).click();
+  await expect(page.getByRole("link", { name: "下载研究报告（Markdown）" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/research-report.md`);
+  await expect(page.getByRole("link", { name: "下载资产清单核查规则（JSON）" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/inventory-rule`);
+  await expect(page.getByRole("link", { name: "下载第 1 版规则" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/inventory-rule?revision=1`);
+});
+
+test("research library links observations and revision exports from a single file", async ({ page }) => {
+  await page.route("**/api/v1/**", async route => {
+    const url = new URL(route.request().url());
+    const data = url.pathname.endsWith("/session")
+      ? { user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" }
+      : url.pathname.endsWith("/research-library")
+        ? { items: url.searchParams.get("q") ? [] : [{identifier: cve, kind: "cve", cve_id: cve, title: "合成核查对象", task_count: 2,
+            result_count: 1, latest_task_id: "latest-task", latest_result: {method_kind: "inventory",
+              outcome: "inconclusive", observed_at: when, task_id: "evidence-task"}},
+            {identifier: "CNVD-FIXTURE", kind: "china", cve_id: null, title: "合成中国公告", task_count: 0, result_count: 1,
+              latest_task_id: null, latest_result: {method_kind: "patch", outcome: "confirmed", observed_at: when, task_id: null}}], total: 2, page: 1,
+            page_size: 25, total_pages: 1 }
+        : [];
+    await route.fulfill({json: {data}});
+  });
+  await page.goto("/#/research-tasks");
+  await page.getByRole("link", {name: "研究知识库"}).click();
+  await expect(page.getByRole("link", {name: "最近任务"})).toHaveAttribute("href", "#/research-tasks/latest-task");
+  await expect(page.getByRole("row").filter({hasText: cve}).getByRole("link", {name: "研究报告"})).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/research-report.md`);
+  const native = page.getByRole("row").filter({hasText: "CNVD-FIXTURE"});
+  await expect(native.getByRole("link", {name: "研究报告"})).toHaveAttribute("href", "/api/v1/china/advisories/CNVD-FIXTURE/research-report.md");
+  await expect(native.getByRole("link", {name: "最近任务"})).toHaveCount(0);
+  await page.getByLabel("搜索研究档案").fill("missing fixture");
+  await page.getByRole("button", {name: "查询", exact: true}).click();
+  await expect(page.getByText("没有符合条件的研究档案。")).toBeVisible();
+});

@@ -35,7 +35,11 @@ export function VulnerabilityView({ id }: { id: string }) {
               ["发布日期", time(data.published_at)],
               ["最近变更", time(data.effective_at)],
             ]} />
-            <a className="ciw-text-link ciw-panel-link" href={`#/research-tasks/new/${encodeURIComponent(data.cve_id)}`}>新建修复核查任务 →</a>
+            <div className="ciw-digest-links ciw-panel-link">
+              <a className="ciw-text-link" href={`#/research-tasks/new/${encodeURIComponent(data.cve_id)}`}>新建修复核查任务 →</a>
+              <a className="ciw-text-link" download href={`/api/v1${path}/research-report.md`}>下载研究报告（Markdown）</a>
+              <a className="ciw-text-link" download href={`/api/v1${path}/inventory-rule`}>下载资产清单核查规则（JSON）</a>
+            </div>
           </Section>
           <DisclosureDetails items={data.disclosure_evidence} />
           <Section title="受影响组件">
@@ -142,11 +146,12 @@ function RevisionsView({ path }: { path: string }) {
           <>
             {data.length ? <div className="ciw-table-wrap"><table className="ciw-table">
               <thead><tr><th scope="col">修订</th><th scope="col">变更时间</th>
-                <th scope="col">严重性</th><th scope="col">CVE 状态</th><th scope="col">CISA KEV</th></tr></thead>
+                <th scope="col">严重性</th><th scope="col">CVE 状态</th><th scope="col">CISA KEV</th><th scope="col">资产规则</th></tr></thead>
               <tbody>{data.map((revision) => (
                 <tr key={revision.id ?? revision.revision_no}><td>{revision.revision_no}</td><td>{time(revision.effective_at)}</td>
                   <td><Badge value={revision.severity} /></td><td><Badge value={revision.lifecycle_status} /></td>
-                  <td><Badge value={revision.kev_status} /></td></tr>
+                  <td><Badge value={revision.kev_status} /></td><td><a className="ciw-text-link" download
+                    href={`/api/v1${path}/inventory-rule?revision=${revision.revision_no}`}>下载第 {revision.revision_no} 版规则</a></td></tr>
               ))}</tbody>
             </table></div> : <Empty>暂无修订。</Empty>}
             <ListPager next={next_cursor} {...pagination} />

@@ -8,8 +8,18 @@ test("edition switch keeps native IDs, unknown disclosures and reporting advisor
     fetched_at: "2026-01-01T01:00:00Z", snapshot_id: "fixture-snapshot", disclosure_evidence: [],
     canonical_url: "https://www.cnvd.org.cn/flaw/show/CNVD-FIXTURE" };
   const url = "https://www.cve.org/CVERecord?id=TEST-FIXTURE";
+  const notes: Record<string, unknown>[] = [];
+  const observationsPath = "/api/v1/china/advisories/CNVD-FIXTURE/observations";
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === observationsPath && route.request().method() === "POST") {
+      const fields = route.request().postDataJSON();
+      expect(fields.snapshot_id).toBe(bulletin.snapshot_id);
+      expect(await route.request().headerValue("X-CSRF-Token")).toBe(session.csrf_token);
+      expect(await route.request().headerValue("Idempotency-Key")).toBeTruthy();
+      notes.push({ ...fields, id: "observation", recorded_by: "fixture-user" });
+      return route.fulfill({ status: 201, json: { data: notes[0] } });
+    }
     const responses: Record<string, unknown> = {
       "/api/v1/session": session,
       "/api/v1/vulnerabilities": [{ cve_id: "TEST-FIXTURE", kev_status: "listed", disclosure_evidence: [
@@ -17,6 +27,7 @@ test("edition switch keeps native IDs, unknown disclosures and reporting advisor
       ] }],
       "/api/v1/china/advisories": [bulletin],
       "/api/v1/china/advisories/CNVD-FIXTURE": { ...bulletin, history: [bulletin] },
+      [observationsPath]: notes,
     };
     await route.fulfill(Object.hasOwn(responses, path) ? { json: { data: responses[path] } } : { status: 404 });
   });
@@ -30,8 +41,15 @@ test("edition switch keeps native IDs, unknown disclosures and reporting advisor
   await expect(page.getByRole("cell", { name: "未知", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "CNVD-FIXTURE" }).click();
   await expect(page.getByRole("heading", { name: "来源历史" })).toBeVisible();
+  await page.getByText("登记公告核查").click();
+  await page.getByLabel("观察时间").fill("2026-01-02T09:00");
+  await page.getByLabel("环境摘要").fill("合成本地资产清单");
+  await page.getByLabel("证据摘要").fill("合成组件版本记录");
+  await page.getByRole("button", { name: "保存核查记录" }).click();
+  await expect(page.getByRole("link", { name: "查看当时的公告快照" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "合成公告" })).toBeVisible();
+  await expect(page.getByText("合成组件版本记录")).toBeVisible();
   await page.getByRole("link", { name: "国际版" }).click();
   await expect(page.getByText("PoC · 已报告")).toBeVisible();
 });

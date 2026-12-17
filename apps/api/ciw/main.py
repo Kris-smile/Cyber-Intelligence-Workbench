@@ -19,8 +19,11 @@ from ciw.config import cache, engine, settings
 from ciw.notification_api import router as notification_router
 from ciw.report_api import router as report_router
 from ciw.research_api import router as research_router
+from ciw.research_digest import router as digest_router
 from ciw.intel_api import router as intelligence_router
 from ciw.overview import router as overview_router
+from ciw.inventory_rules import router as inventory_router
+from ciw.digest_archive import router as digest_export_router
 from ciw.schema import users, jobs
 from ciw.tasks import submit
 
@@ -29,9 +32,12 @@ app = FastAPI(title="Cyber Intelligence Workbench", version="0.4.2",
               docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(intelligence_router)
 app.include_router(overview_router)
+app.include_router(inventory_router)
+app.include_router(digest_export_router)
 app.include_router(china_router)
 app.include_router(analysis_router)
 app.include_router(research_router)
+app.include_router(digest_router)
 app.include_router(report_router)
 app.include_router(notification_router)
 
@@ -79,7 +85,7 @@ def live():
 def ready():
     with engine().connect() as connection:
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-    if revision != "0011" or not cache().ping():
+    if revision != "0012" or not cache().ping():
         raise HTTPException(503, "not_ready")
     return {"status": "ok"}
 

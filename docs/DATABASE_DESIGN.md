@@ -15,6 +15,8 @@ erDiagram
     public_artifacts ||--o{ vulnerability_artifacts : linked
     vulnerabilities ||--o{ research_tasks : tracks
     research_tasks ||--o{ research_results : records
+    china_advisory_snapshots ||--o{ china_observations : documents
+    users ||--o{ china_observations : records
     jobs ||--o| ai_runs : executes
     ai_runs ||--o{ ai_reviews : reviewed
     reports ||--o{ report_revisions : versions
@@ -63,6 +65,7 @@ Phase 2 使用来源和公告键派生的披露状态标识。历史快照保存
 | `ai_runs` | `job_id FK, model_profile_id FK, agent_key, prompt_version, schema_version, vulnerability_revision_id? FK, artifact_revision_id? FK, snapshot_id? FK source_snapshots, inputs jsonb, input_hash, requested_by FK users, call_started_at?, output? jsonb, usage? jsonb, provider_request_id?, completed_at?` | U(job_id)，I(agent_key,created_at)，各目标 FK 建索引 |
 | `ai_reviews` | `ai_run_id FK, reviewer_id FK users, decision, note?`。追加记录，按最新审阅呈现状态 | I(ai_run_id,created_at DESC,id) |
 | `research_tasks` | `vulnerability_id FK, owner_id FK users, title, objective, status, lock_version` | I(vulnerability_id,status)，I(owner_id,status) |
+| `china_observations` | `snapshot_id FK china_advisory_snapshots, recorded_by FK users, method_kind, outcome, environment_summary, evidence_summary, observed_at, created_at` | 索引覆盖快照与登记日期。查询按公告聚合历次快照的人工观察。 |
 | `research_results` | `research_task_id FK, recorded_by FK users, supersedes_id? FK 同表, method_kind, environment_summary, observed_at, outcome, evidence_summary text` | I(research_task_id,observed_at)，U(research_task_id,id)，同任务复合 FK 校验更正归属，supersedes_id 非空时 U |
 | `reports` | `report_date, timezone, window_start, window_end, current_draft_id? FK, published_revision_id? FK, published_at?, published_by? FK users, lock_version` | U(report_date)，I(published_at) |
 | `report_revisions` | `report_id FK, revision_no, generated_by? FK users, ai_run_id? FK, body_markdown, input_manifest jsonb` | U(report_id,revision_no)，I(ai_run_id) |

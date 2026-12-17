@@ -7,8 +7,10 @@ import { Empty } from "./shared";
 import { SourcesView } from "./sources";
 
 import { AnalysisDetail, AnalysisView } from "./analysis";
+import { ResearchLibrary } from "./research-library";
 import { ResearchDetail, ResearchView } from "./research";
 import { ChinaDetail, ChinaView } from "./china";
+import { ResearchDigestView } from "./research-digest";
 import { ReportsView, ReportDetail } from "./reports";
 import { WorkflowSettings } from "./workflow-settings";
 import { EditionLinks } from "./editions";
@@ -75,10 +77,10 @@ export function Workbench({ session, pending, error, onLogout }: {
     : route.id && route.section === "vulnerabilities" ? route.id
     : route.id && route.section === "components" ? (route.id === "hotspots" ? "组件热点排行" : "组件详情")
     : route.id && route.section === "public-artifacts" ? "公开材料详情"
-    : route.id && route.section === "reports" ? "日报详情"
+    : route.id && route.section === "reports" ? (route.id === "research-digest" ? "研究选题速览" : "日报详情")
     : route.section === "ai-runs" && route.id === "disclosure-queue" ? "披露建议待审队列"
     : route.id && route.section === "ai-runs" ? "分析详情"
-    : route.id && route.section === "research-tasks" ? "研究任务详情"
+    : route.id && route.section === "research-tasks" ? (route.id === "library" ? "研究知识库" : "研究任务详情")
     : sections[route.section];
 
   return (
@@ -108,13 +110,23 @@ export function Workbench({ session, pending, error, onLogout }: {
         {route.section === "dashboard" && <DashboardView />}
         {route.section === "vulnerabilities" && <>
           <EditionLinks china={!!route.china} />
-          {route.china ? (route.id ? <ChinaDetail key={route.id} id={route.id} /> : <ChinaView />)
+          {route.china ? (route.id ? <ChinaDetail key={route.id} id={route.id} session={session} /> : <ChinaView />)
             : route.id ? <VulnerabilityView key={route.id} id={route.id} /> : <VulnerabilitiesView />}
         </>}
-        {route.section === "research-tasks" && (route.id
+        {route.section === "research-tasks" && (!route.id || route.id === "library") && <nav className="ciw-editions" aria-label="研究记录导航">
+          <a href="#/research-tasks" aria-current={!route.id ? "page" : undefined}>核查任务</a>
+          <a href="#/research-tasks/library" aria-current={route.id === "library" ? "page" : undefined}>研究知识库</a>
+        </nav>}
+        {route.section === "research-tasks" && (route.id === "library" ? <ResearchLibrary /> : route.id
           ? <ResearchDetail key={route.id} id={route.id} session={session} /> : <ResearchView key={route.newTaskCve} session={session} newTaskCve={route.newTaskCve} />)}
-        {route.section === "reports" && (route.id
-          ? <ReportDetail key={`${route.id}:${route.revision ?? ""}`} id={route.id} revisionId={route.revision} session={session} /> : <ReportsView session={session} />)}
+        {route.section === "reports" && <>
+          {(!route.id || route.id === "research-digest") && <nav className="ciw-editions" aria-label="日报与选题">
+            <a href="#/reports" aria-current={!route.id ? "page" : undefined}>日报归档</a>
+            <a href="#/reports/research-digest" aria-current={route.id === "research-digest" ? "page" : undefined}>研究选题速览</a>
+          </nav>}
+          {route.id === "research-digest" ? <ResearchDigestView /> : route.id
+          ? <ReportDetail key={`${route.id}:${route.revision ?? ""}`} id={route.id} revisionId={route.revision} session={session} /> : <ReportsView session={session} />}
+        </>}
         {route.section === "settings" && <WorkflowSettings session={session} />}
         {route.section === "ai-runs" && (route.id && route.id !== "disclosure-queue"
           ? <AnalysisDetail key={route.id} id={route.id} session={session} />

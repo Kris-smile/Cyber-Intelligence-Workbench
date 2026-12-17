@@ -305,3 +305,11 @@ def test_epss_rejects_unrelated_or_invalid_observations(change):
     with pytest.raises(sources.SourceError):
         sources.fetch_source("epss", {"score_date": "2025-03-01"}, inventory=(CVE,), transport=lambda _:
             sources.SourceResponse({"data": [row], "status": "OK", "offset": 0, "total": 1}))
+
+
+def test_nvd_reference_tag_is_attributed_only_to_advisory():
+    source = nvd_entry(CVE)
+    source["cve"]["references"][0]["tags"] = ["Exploit"]
+    item = sources._nvd_record(source)
+    assert item.disclosure_status == "reported" and item.disclosure_locator == "/references"
+    assert b"example.invalid" not in item.raw_body

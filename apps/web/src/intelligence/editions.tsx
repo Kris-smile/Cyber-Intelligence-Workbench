@@ -2,7 +2,7 @@ import type { AnalystObservation, DisclosureEvidence, DisclosureObservation } fr
 import { Empty, Section, label, time } from "./shared";
 
 export const officialSources: Record<string, string> = {
-  cve_program: "CVE Program", github_advisory: "GitHub Advisory", cnvd: "CNVD", cnnvd: "CNNVD",
+  nvd: "NIST NVD", cve_program: "CVE Program", github_advisory: "GitHub Advisory", cnvd: "CNVD", cnnvd: "CNNVD",
 };
 
 export function upstreamTimeLabel(source: string) {
@@ -10,6 +10,7 @@ export function upstreamTimeLabel(source: string) {
 }
 
 const evidenceLocations: Record<string, string> = {
+  nvd_references: "NVD 引用栏目",
   cna_references: "CNA 引用栏目",
   bulletin_summary: "公告摘要",
   bulletin_body: "公告正文",

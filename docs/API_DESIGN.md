@@ -7,9 +7,13 @@
 | 模块 | 路径 | 权限和结果 |
 | --- | --- | --- |
 | 会话 | POST `/session`、GET `/session`、DELETE `/session` | 登录限流，登录成功返回当前用户且设置会话 Cookie。获取或退出需要会话。 |
+| 研究选题速览 | GET `/research-digest?hours=48&page=1&page_size=15`、GET `/research-digest.md?hours=48` | 工作区会话及查询限流。支持 48 或 72 小时，JSON 每页 1–50 条，Markdown 列出前 15 条。依据当前来源快照的本地观察或审核时间筛选，另列上游修订时间。按 CVE 或国内原生公告编号去重，附声明变化、PoC/EXP 证据和影响范围。 |
+| 研究知识库 | GET `/research-library?q=&page=1` | 工作区会话。汇总已有任务的 CVE 和已有人工观察的中国公告，可按原生编号、漏洞标题或任务标题检索；每页 25 条，按最近研究活动排序。保留任务数量、有效观察数、最近任务与最近观察。被更正的观察从有效计数中剔除。 |
+| 单漏洞报告 | GET `/vulnerabilities/{cve_id}/research-report.md`、GET `/china/advisories/{native_id}/research-report.md` | 工作区会话及查询限流。以一致的数据库快照生成私有 UTF-8 Markdown 附件。国际版含版本声明、来源分歧、披露证据、只读规则覆盖与人工观察；中国版收录公告修订，并在明示映射有效时附关联 CVE 档案。 |
 | 仪表盘 | GET `/dashboard` | 汇总日窗与来源状态。参数 `date`、`timezone` 可选。 |
 | CVE | GET `/vulnerabilities`、GET `/vulnerabilities/{cve_id}`、GET `/vulnerabilities/{cve_id}/revisions` | 列表支持 `q`、`severity`、`component_id`、`updated_since`。详情包含范围、材料关联及来源声明摘要。 |
 | 中国版 | GET `/china/advisories`、GET `/china/advisories/{native_id}` | 检索原生编号、标题或明示的 CVE，可用 `source=cnvd` 或 `cnnvd` 筛选。详情附最近 25 条来源快照。 |
+| 中国公告核查 | GET、POST `/china/advisories/{native_id}/observations` | 读取同一公告最近 50 条观察及总数。写入需具备工作区会话、CSRF、幂等键，并提交当前快照标识、方法、结论、观察时间、环境及证据。快照变化返回 409，成功的请求支持原样重试。记录和审计事件在同一事务提交。 |
 | 公开材料 | GET `/public-artifacts`、GET `/public-artifacts/{id}`、GET `/public-artifacts/{id}/revisions` | 支持 `cve_id`、`disclosure_status` 列表筛选。仅提供来源元数据和历史。 |
 | 组件 | GET `/components`、GET `/components/{id}`、POST `/components`、POST `/components/{id}/aliases`、PUT `/components/{id}/watch` | 按生态、名称检索。管理员创建组件和映射。分析员可更新共享关注状态，操作写审计。 |
 | 来源 | GET `/sources`、GET `/source-snapshots/{id}`、POST `/sources/{key}/sync`、POST `/public-artifacts/observations` | 看覆盖、更新时间及快照元数据和受控摘录。管理员手动同步，返回 202。分析员提交人工披露状态观察，保存到 analyst_metadata 来源。 |
@@ -80,3 +84,5 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 `GET /api/v1/component-hotspots?days=7` 支持 7 或 30 个滚动日，按当前版本修订的本地观察时间筛选。每个组件对明确关联的 CVE 去重，返回最多 20 项，附带高危数、关注状态和 UTC 窗口。
 
 `PATCH /api/v1/settings` 接受 `intel_auto_sync`、`auto_triage_enabled`。沿用管理员会话、CSRF、If-Match 及工作区审计。读取时 `auto_triage_ready` 表示已配置模型。管理员启用后，调度器按当前修订去重并复用分析任务的预算、证据快照、失败处理及审核流程。每日草稿的 `input_manifest.reviewed_analyses` 与 `verifications` 保留生成时选定的审核和结果 ID。
+
+研究速览的 `recent_only=true` 要求本地入库与上游日期均在窗口内，用于页面初始视图和每日精选归档。JSON 端点默认保留全部本地观察，下载端点默认开启双时间筛选。窗口使用 UTC 半开区间；上游日期未知时，只会出现在全部本地观察视图中。JSON 和 Markdown 还支持 `published_only=true` 按有依据的公告披露日期筛选，再计算排名、总数与分页。默认包含旧漏洞的近期变更。Markdown 统计仅覆盖选取的至多 15 条，并分别列出窗口总量与入选数量。`GET /api/v1/vulnerabilities/{cve_id}/inventory-rule?revision=N` 下载绑定至第 N 次修订的只读清单规则；省略修订号时选择当前修订。规则包含适用范围、来源键、快照标识及证据位置，对有分歧或缺少解析的范围标注未覆盖数。

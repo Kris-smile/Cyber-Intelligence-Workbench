@@ -738,15 +738,19 @@ def _nvd_record(entry):
             if score:
                 scores.append(NvdCvssObservation(**vars(score), source=_plain(metric.get("source"), 256),
                                                 type=_plain(metric.get("type"), 32)))
+    disclosure = _disclosure(_array(body.get("references", [])))
     fields = {
         "id": cve_id, "description": description, "published_at": _iso(published),
         "lastModified": _iso(updated), "vulnStatus": _plain(body.get("vulnStatus"), 64),
         "cvss": [vars(score) for score in scores],
     }
+    if disclosure:
+        fields.update(disclosure_status=disclosure, disclosure_locator="/references")
     return AdvisoryRecord(
         cve_id, f"https://nvd.nist.gov/vuln/detail/{cve_id}", _iso(updated), updated,
         **_snapshot(body, fields), cve_ids=(cve_id,), description=description, published_at=published,
         cvss=tuple(scores), withdrawn=body.get("vulnStatus") == "Rejected",
+        disclosure_status=disclosure, disclosure_locator="/references" if disclosure else None,
     )
 
 

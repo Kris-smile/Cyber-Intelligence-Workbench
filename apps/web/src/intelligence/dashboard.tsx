@@ -47,7 +47,8 @@ export function DashboardView() {
   return <DataView state={state} onRetry={reload}>{({ data }) => <>
     <div className="ciw-overview-toolbar">
       <p>统计日 <strong>{data.date}</strong><span className="ciw-zone">{data.timezone}</span></p>
-      <button type="button" className="ciw-secondary" onClick={reload}>刷新数据</button>
+      <div className="ciw-digest-links"><a href="#/reports/research-digest" className="ciw-text-link">近 48 小时研究选题 →</a>
+        <button type="button" className="ciw-secondary" onClick={reload}>刷新数据</button></div>
     </div>
     <div className="ciw-metrics">
       <Metric title="新增漏洞" value={data.metrics.new_cves} scope="今日首次入库的 CVE" href="#/vulnerabilities" />

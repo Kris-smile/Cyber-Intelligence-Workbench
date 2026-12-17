@@ -508,3 +508,19 @@ button.ciw-metric { cursor: pointer; }
   .ciw-metric { padding: .8rem; }
   .ciw-zone { display: block; margin: .1rem 0 0; }
 }
+
+.ciw-digest-links, .ciw-digest-item header, .ciw-digest-impact, .ciw-digest-disclosures, .ciw-digest-item footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  align-items: center;
+}
+.ciw-digest-item { overflow-wrap: anywhere; }
+.ciw-digest-item header { font-size: .8rem; color: var(--ciw-muted); }
+.ciw-digest-item h2 { margin: .65rem 0; }
+.ciw-digest-item h2 a:hover { color: var(--ciw-accent); }
+.ciw-digest-impact { margin: .65rem 0; font-size: .85rem; }
+.ciw-digest-disclosures { padding: .65rem 0; border-top: 1px solid var(--ciw-line); }
+.ciw-digest-disclosures strong { font-weight: 650; }
+.ciw-digest-item details { margin: .5rem 0; font-size: .875rem; }
+.ciw-digest-item footer { margin-top: .8rem; color: var(--ciw-muted); font-size: .8rem; }
