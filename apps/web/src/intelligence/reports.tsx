@@ -4,6 +4,7 @@ import { request } from "../api";
 import type { Session } from "../api";
 import { Button } from "../components/button";
 import { formText, useCommand } from "./commands";
+import { MarkdownArticle } from "./document-preview";
 import { DataView, Empty, ErrorNotice, ListPager, Section, queryString, time, useData, usePagination } from "./shared";
 
 type Report = { id: string; report_date: string; timezone: string; lock_version: number;
@@ -75,15 +76,6 @@ export function ReportsView({ session }: { session: Session }) {
   </>;
 }
 
-function Article({ revision }: { revision: Revision }) {
-  // Render the generated heading/list subset as React text, including analyst-edited input.
-  const sections = revision.body_markdown.split(/\n\s*\n/);
-  return <article className="ciw-article">{sections.map((section, i) => <div key={i}>
-    {section.split("\n").map((line, j) => line.startsWith("## ") ? <h3 key={j}>{line.slice(3)}</h3>
-      : line.startsWith("# ") ? <h2 key={j}>{line.slice(2)}</h2> : <p key={j}>{line.startsWith("- ") ? `• ${line.slice(2)}` : line}</p>)}
-  </div>)}</article>;
-}
-
 export function ReportDetail({ id, revisionId, session }: { id: string; revisionId?: string; session: Session }) {
   const [refresh, setRefresh] = useState(0);
   const pager = usePagination();
@@ -111,7 +103,7 @@ export function ReportDetail({ id, revisionId, session }: { id: string; revision
           onClick={async()=>{ if (await cmd.submit(`${path}/publish`, {revision_id:showing.id}, r.lock_version, "POST")) reload(); }}>发布当前版本</Button>}
       </div>
       {cmd.error !== undefined && <ErrorNotice error={cmd.error} onRetry={reload} />}
-      <Article revision={showing} />
+      <MarkdownArticle body={showing.body_markdown} />
       {!!showing.items?.length && <details className="ciw-expand ciw-panel"><summary>查看入选条目（{showing.items.length}）</summary>
         <ul>{showing.items.map(item=><li key={item.id}><a className="ciw-text-link" href={item.china_snapshot_id
           ? `#/source-snapshots/${item.china_snapshot_id}` : `#/vulnerabilities/${encodeURIComponent(item.reason.identifier)}`}>{item.reason.identifier}</a> {item.reason.title}</li>)}</ul>

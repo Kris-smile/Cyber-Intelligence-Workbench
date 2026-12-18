@@ -3,11 +3,13 @@
 import re
 
 from sqlalchemy import func, select, union
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from ciw.china_evidence import bulletin_observations, china_disclosure_by_cve
 from ciw.china_schema import china_advisory_snapshots
 from ciw.reviewed_disclosures import reviewed_observations
 from ciw.disclosure_review import REVIEW_SOURCES
+from ciw.intel_store import PARSER_VERSION
 from ciw.intel_schema import (
     affected_ranges,
     data_sources, disclosure_snapshot_reviews, intelligence_claims, source_records, source_snapshots,
@@ -35,28 +37,35 @@ def claim_observation(value, locator, source_key=None):
             **({"reference_platforms": value["reference_platforms"]} if value.get("reference_platforms") else {})}
 
 
+def linked_disclosures():
+    """Current, asserted source claims explicitly linked to a catalog CVE."""
+    links, claims = vulnerability_artifacts.c, intelligence_claims.c
+    return select(
+        vulnerabilities.c.cve_id, data_sources.c.key, source_records.c.external_key,
+        claims.value, claims.evidence_locator, claims.snapshot_id,
+    ).select_from(
+        vulnerabilities.join(vulnerability_artifacts, links.vulnerability_id == vulnerabilities.c.id)
+        .join(intelligence_claims, claims.vulnerability_artifact_id == links.id)
+        .join(source_snapshots, source_snapshots.c.id == claims.snapshot_id)
+        .join(source_records, source_records.c.current_snapshot_id == source_snapshots.c.id)
+        .join(data_sources, data_sources.c.id == source_records.c.source_id)
+    ).where(
+        links.status != "retracted", source_records.c.active, claims.parser_version == PARSER_VERSION,
+        data_sources.c.key.in_(("cve_program", "github_advisory", "nvd", "osv")),
+        claims.field == "public_disclosure_link", claims.action != "retract",
+    )
+
+
 def disclosure_by_cve(connection, cve_ids):
     ids = set(cve_ids)
     evidence = {cve: [] for cve in ids}
     if not ids:
         return evidence
-    links, claims = vulnerability_artifacts.c, intelligence_claims.c
-    query = select(
-        vulnerabilities.c.cve_id, data_sources.c.key, source_records.c.external_key,
-        claims.value, claims.evidence_locator, claims.snapshot_id,
-    ).select_from(
-        vulnerabilities.join(vulnerability_artifacts, links.vulnerability_id == vulnerabilities.c.id)
-        .join(intelligence_claims, links.current_claim_id == claims.id)
-        .join(source_snapshots, source_snapshots.c.id == claims.snapshot_id)
-        .join(source_records, source_records.c.current_snapshot_id == source_snapshots.c.id)
-        .join(data_sources, data_sources.c.id == source_records.c.source_id)
-    ).where(
-        vulnerabilities.c.cve_id.in_(ids), links.status == "asserted", source_records.c.active,
-        claims.field == "public_disclosure_link", claims.action != "retract",
-    ).order_by(vulnerabilities.c.cve_id, data_sources.c.key, source_records.c.external_key)
+    query = linked_disclosures().where(vulnerabilities.c.cve_id.in_(ids)).order_by(
+        vulnerabilities.c.cve_id, data_sources.c.key, source_records.c.external_key)
     for cve, key, record_key, claim, locator, snapshot in connection.execute(query):
         url = advisory_url(key, record_key)
-        if url and claim.get("status") in {"reported", "public", "withdrawn"}:
+        if claim.get("status") in {"reported", "public", "withdrawn"}:
             evidence[cve].append({**claim_observation(claim, locator, key),
                                   "source_key": key, "source_url": url, "snapshot_id": snapshot})
     return evidence
@@ -102,7 +111,7 @@ def snapshot_review(connection, snapshot_id, source_key):
             "observations": observations}
 
 
-def attach_catalog_checks(connection, entries):
+def attach_catalog_checks(connection, entries, *, with_source=False):
     """Count applicable current bulletins, even when they had no material statement."""
     by_cve = {entry["cve_id"]: entry for entry in entries}
     for entry in entries:
@@ -126,11 +135,18 @@ def attach_catalog_checks(connection, entries):
     current = related.join(source_snapshots, snapshots.id == related.c.snapshot_id).join(
         source_records, source_records.c.current_snapshot_id == snapshots.id).join(data_sources).outerjoin(
         disclosure_snapshot_reviews, disclosure_snapshot_reviews.c.snapshot_id == snapshots.id)
-    query = select(related.c.cve_id, func.count(), func.count(disclosure_snapshot_reviews.c.snapshot_id),
+    columns = [related.c.cve_id, func.count(), func.count(disclosure_snapshot_reviews.c.snapshot_id),
         func.count().filter(snapshots.response_meta["reference_reviewed"].as_boolean().is_(True))
-    ).select_from(current).where(source_records.c.active, data_sources.c.key.in_(REVIEW_SOURCES)).group_by(related.c.cve_id)
-    for cve, total, reviewed, parsed in connection.execute(query):
+    ]
+    if with_source:
+        # Link the most recently collected applicable snapshot, including when its review is pending.
+        columns.append((func.array_agg(aggregate_order_by(snapshots.id, snapshots.fetched_at.desc(), snapshots.id)))[1])
+    query = select(*columns).select_from(current).where(
+        source_records.c.active, data_sources.c.key.in_(REVIEW_SOURCES)).group_by(related.c.cve_id)
+    for cve, total, reviewed, parsed, *example in connection.execute(query):
         by_cve[cve]["disclosure_check"] = {"total": total, "reviewed": reviewed, "references_checked": parsed}
+        if example:
+            by_cve[cve]["disclosure_check"]["snapshot_id"] = example[0]
 
 
 def attach_disclosure(connection, entries):

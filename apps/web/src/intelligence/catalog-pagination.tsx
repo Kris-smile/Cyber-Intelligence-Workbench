@@ -12,8 +12,9 @@ export function useCatalogPagination() {
   };
 }
 
-export function CatalogPager({ metadata, setPage, setSize }: {
+export function CatalogPager({ metadata, setPage, setSize, name = "漏洞目录分页" }: {
   metadata: PageMetadata;
+  name?: string;
   setPage: (value: number) => void;
   setSize: (value: number) => void;
 }) {
@@ -28,7 +29,7 @@ export function CatalogPager({ metadata, setPage, setSize }: {
     const target = Number(new FormData(event.currentTarget).get("page"));
     if (Number.isInteger(target) && target >= 1 && target <= total_pages) setPage(target);
   }
-  return <nav className="ciw-pagination ciw-catalog-pager" aria-label="漏洞目录分页">
+  return <nav className="ciw-pagination ciw-catalog-pager" aria-label={name}>
     <span className="ciw-page-count" aria-live="polite">
       共 {total.toLocaleString("zh-CN")} 条{total_pages > 0 ? ` · 第 ${page} / ${total_pages} 页` : " · 0 页"}
     </span>

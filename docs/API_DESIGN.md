@@ -9,12 +9,14 @@
 | 会话 | POST `/session`、GET `/session`、DELETE `/session` | 登录限流，登录成功返回当前用户且设置会话 Cookie。获取或退出需要会话。 |
 | 研究选题速览 | GET `/research-digest?hours=48&page=1&page_size=15`、GET `/research-digest.md?hours=48` | 工作区会话及查询限流。支持 48 或 72 小时，JSON 每页 1–50 条，Markdown 列出前 15 条。依据当前来源快照的本地观察或审核时间筛选，另列上游修订时间。按 CVE 或国内原生公告编号去重，附声明变化、PoC/EXP 证据和影响范围。 |
 | 研究知识库 | GET `/research-library?q=&page=1` | 工作区会话。汇总已有任务的 CVE 和已有人工观察的中国公告，可按原生编号、漏洞标题或任务标题检索；每页 25 条，按最近研究活动排序。保留任务数量、有效观察数、最近任务与最近观察。被更正的观察从有效计数中剔除。 |
-| 单漏洞报告 | GET `/vulnerabilities/{cve_id}/research-report.md`、GET `/china/advisories/{native_id}/research-report.md` | 工作区会话及查询限流。以一致的数据库快照生成私有 UTF-8 Markdown 附件。国际版含版本声明、来源分歧、披露证据、只读规则覆盖与人工观察；中国版收录公告修订，并在明示映射有效时附关联 CVE 档案。 |
+| 单漏洞报告 | GET `/vulnerabilities/{cve_id}/research-report.md`、GET `/china/advisories/{native_id}/research-report.md` | 工作区会话及查询限流。仅在当前证据明确记载 PoC 已公开时生成私有 UTF-8 Markdown，同一正文用于页面预览和下载。两版漏洞详情及知识库条目用 `research_report_available` 标识是否提供报告。缺少合格证据时，报告接口返回 404 `research_report_unavailable`，详情仍提供来源。国际版含版本声明、来源分歧、披露证据、只读规则覆盖与人工观察；中国版收录公告修订，并在明示映射有效时附关联 CVE 档案。 |
+| 报告依据 | GET `/vulnerabilities/{cve_id}`、GET `/china/advisories/{native_id}` | 国际详情提供 `disclosure_evidence` 和 `disclosure_check`。中国详情的 `report_evidence` 和 `report_check` 按公告明示的 CVE 汇总，未映射时限于本公告。两版的报告核查范围在存在适用快照时附 `snapshot_id`。报告不可用且当前有公开 PoC 建议待人工审核时，`pending_report_review` 提供最近一条建议的 `run_id` 和 `snapshot_id`，其他情况为 null。 |
 | 仪表盘 | GET `/dashboard` | 汇总日窗与来源状态。参数 `date`、`timezone` 可选。 |
 | CVE | GET `/vulnerabilities`、GET `/vulnerabilities/{cve_id}`、GET `/vulnerabilities/{cve_id}/revisions` | 列表支持 `q`、`severity`、`component_id`、`updated_since`。详情包含范围、材料关联及来源声明摘要。 |
 | 中国版 | GET `/china/advisories`、GET `/china/advisories/{native_id}` | 检索原生编号、标题或明示的 CVE，可用 `source=cnvd` 或 `cnnvd` 筛选。详情附最近 25 条来源快照。 |
 | 中国公告核查 | GET、POST `/china/advisories/{native_id}/observations` | 读取同一公告最近 50 条观察及总数。写入需具备工作区会话、CSRF、幂等键，并提交当前快照标识、方法、结论、观察时间、环境及证据。快照变化返回 409，成功的请求支持原样重试。记录和审计事件在同一事务提交。 |
-| 公开材料 | GET `/public-artifacts`、GET `/public-artifacts/{id}`、GET `/public-artifacts/{id}/revisions` | 支持 `cve_id`、`disclosure_status` 列表筛选。仅提供来源元数据和历史。 |
+| 公开 PoC 来源目录 | GET `/public-artifacts/catalog?q=&page=1&limit=25` | 登录后可检索漏洞编号、来源公告编号或标题。按当前来源快照与关联漏洞列出公开 PoC 证据，附来源、核查时间、其他材料状态与分页总数。 |
+| 公开材料 | GET `/public-artifacts`、GET `/public-artifacts/{id}`、GET `/public-artifacts/{id}/revisions` | 材料历史列表支持 `cve_id`、`disclosure_status` 和游标。详情附关联声明及修订。 |
 | 组件 | GET `/components`、GET `/components/{id}`、POST `/components`、POST `/components/{id}/aliases`、PUT `/components/{id}/watch` | 按生态、名称检索。管理员创建组件和映射。分析员可更新共享关注状态，操作写审计。 |
 | 来源 | GET `/sources`、GET `/source-snapshots/{id}`、POST `/sources/{key}/sync`、POST `/public-artifacts/observations` | 看覆盖、更新时间及快照元数据和受控摘录。管理员手动同步，返回 202。分析员提交人工披露状态观察，保存到 analyst_metadata 来源。 |
 | 本地披露核查 | GET `/disclosure-reviews/coverage` | 已登录工作区成员可读，使用昂贵查询限额。按适用来源返回本地快照核查覆盖。 |

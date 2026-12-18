@@ -9,9 +9,10 @@ from ciw.china_evidence import bulletin_evidence
 from ciw.china_import import ChinaSource
 from ciw.china_schema import china_advisory_snapshots
 from ciw.config import engine
-from ciw.disclosure import attach_review_times, disclosure_by_cve
+from ciw.disclosure import attach_catalog_checks, attach_disclosure, attach_review_times, disclosure_by_cve
 from ciw.intel_api import Cursor, Limit, PageNumber, Search, catalog_page, expensive, one, rows
 from ciw.intel_schema import disclosure_snapshot_reviews, data_sources, source_records, source_snapshots
+from ciw.public_poc import attach_report_status
 from ciw.reviewed_disclosures import reviewed_observations
 
 router = APIRouter(prefix="/api/v1/china", tags=["china-advisories"], dependencies=[Depends(expensive)])
@@ -51,6 +52,19 @@ def include_evidence(connection, entries, *, international):
         entry["disclosure_evidence"].extend(cna_reviews[entry["cve_id"]])
 
 
+def attach_report_evidence(connection, row):
+    """Keep native history scoped to its bulletin and report evidence scoped to its explicit identity."""
+    if row["cve_id"]:
+        associated = {"cve_id": row["cve_id"]}
+        attach_disclosure(connection, [associated])
+        attach_catalog_checks(connection, [associated], with_source=True)
+        row["report_evidence"] = associated["disclosure_evidence"]
+        row["report_check"] = associated["disclosure_check"]
+    else:
+        row["report_evidence"] = row["disclosure_evidence"]
+        row["report_check"] = {**row["disclosure_check"], "snapshot_id": row["snapshot_id"]}
+
+
 @router.get("/advisories")
 def advisories(q: Search = None, source: Annotated[ChinaSource | None, Query()] = None,
                cursor: Cursor = None, limit: Limit = 25, number: PageNumber = None):
@@ -74,6 +88,8 @@ def advisory(native_id: Annotated[str, Path(min_length=1, max_length=32)]):
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
         row = one(connection, current_query.where(record.external_key == native_id.upper()), "advisory_not_found")
         include_evidence(connection, [row], international=True)
+        attach_report_status(connection, row)
+        attach_report_evidence(connection, row)
         history = rows(connection, advisory_query.where(record.id == row["id"])
                        .order_by(snap.fetched_at.desc(), snap.id.desc()).limit(25))
         include_evidence(connection, history, international=False)

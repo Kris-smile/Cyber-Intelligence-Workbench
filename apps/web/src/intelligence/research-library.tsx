@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Button } from "../components/button";
+import { DocumentActions } from "./document-preview";
 import { Badge, DataView, Empty, queryString, time, useData } from "./shared";
 
 type Entry = {
-  identifier: string; kind: "cve" | "china"; title: string | null;
+  identifier: string; kind: "cve" | "china"; title: string | null; research_report_available: boolean;
   latest_task_id: string | null; task_count: number; result_count: number;
   latest_result: { method_kind: string; outcome: string; observed_at: string; task_id: string | null } | null;
 };
@@ -27,7 +28,7 @@ export function ResearchLibrary() {
       {data.items.length ? <>
         <p className="ciw-window">共 {data.total} 份漏洞研究档案 · 观察数已排除被更正的旧记录</p>
         <div className="ciw-table-wrap"><table className="ciw-table">
-          <thead><tr><th>漏洞档案</th><th>核查任务</th><th>最近观察</th><th>资料下载</th></tr></thead>
+          <thead><tr><th>漏洞档案</th><th>核查任务</th><th>最近观察</th><th>研究资料</th></tr></thead>
           <tbody>{data.items.map(row => {
             const id = encodeURIComponent(row.identifier);
             const detail = "#/vulnerabilities/" + (row.kind === "china" ? "china/" : "") + id;
@@ -39,8 +40,10 @@ export function ResearchLibrary() {
               <span className="ciw-cell-description">{row.task_count} 项任务 · {row.result_count} 条有效观察</span></td>
             <td>{row.latest_result ? <><Badge value={row.latest_result.method_kind} /> <Badge value={row.latest_result.outcome} />
               <a className="ciw-cell-description ciw-text-link" href={row.latest_result.task_id ? `#/research-tasks/${row.latest_result.task_id}` : detail}>{time(row.latest_result.observed_at)}</a></> : "待核查"}</td>
-            <td><a className="ciw-text-link" download href={resource + "/research-report.md"}>研究报告</a>
-              {row.kind === "cve" && <a className="ciw-cell-description ciw-text-link" download href={resource + "/inventory-rule"}>资产清单规则</a>}</td>
+            <td>{row.research_report_available
+              ? <DocumentActions href={resource + "/research-report.md"} title="研究报告" format="markdown" />
+              : <a className="ciw-text-link" href={detail}>查看来源记录</a>}
+              {row.kind === "cve" && <DocumentActions href={resource + "/inventory-rule"} title="资产清单规则" format="json" />}</td>
           </tr>; })}</tbody>
         </table></div>
       </> : <Empty>{query ? "没有符合条件的研究档案。" : "创建 CVE 核查任务或登记中国公告核查后，可在这里查阅档案。"}</Empty>}

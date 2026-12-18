@@ -67,7 +67,7 @@ export type Dashboard = {
   sources: Source[];
 };
 
-export type DisclosureCheck = { total: number; reviewed: number; references_checked: number };
+export type DisclosureCheck = { total: number; reviewed: number; references_checked: number; snapshot_id?: string };
 
 export type DisclosureObservation = {
   reference_platforms?: string[];
@@ -95,7 +95,7 @@ export type AnalystObservation = DisclosureObservation & {
 
 export type DisclosureEvidence = DisclosureObservation & {
   source_key: string;
-  source_url: string;
+  source_url: string | null;
   snapshot_id?: string | null;
   fetched_at?: string | null;
   upstream_updated_at?: string | null;
@@ -183,7 +183,11 @@ export type FieldProvenance = {
   coverage?: { kev_snapshot_id?: string };
 };
 
+export type PendingReportReview = { run_id: string; snapshot_id: string };
+
 export type VulnerabilityDetail = Vulnerability & {
+  pending_report_review?: PendingReportReview | null;
+  research_report_available: boolean;
   ranges: Range[];
   artifacts: Artifact[];
   claims: Claim[];

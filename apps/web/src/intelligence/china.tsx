@@ -4,14 +4,15 @@ import { ApiError, type Session } from "../api";
 import { Button } from "../components/button";
 import { formText, useCommand } from "./commands";
 import { ObservationFields } from "./observation-fields";
-import type { DisclosureCheck, DisclosureEvidence } from "./contracts";
-import { AdvisoryLink, DisclosureCell, DisclosureDetails } from "./editions";
+import type { DisclosureCheck, DisclosureEvidence, PendingReportReview } from "./contracts";
+import { AdvisoryLink, DisclosureCell, ReportDisclosure } from "./editions";
 import { Badge, DataView, Definition, Empty, ErrorNotice, Section, queryString, time, useData } from "./shared";
 import { CatalogPager, useCatalogPagination } from "./catalog-pagination";
 
 type Bulletin = { native_id: string; title: string; source_key: string; canonical_url: string; cve_id: string | null;
   disclosure_check?: DisclosureCheck; published_at: string | null; fetched_at: string; snapshot_id: string; disclosure_evidence: DisclosureEvidence[] };
-type Detail = Bulletin & { history: Bulletin[] };
+type Detail = Bulletin & { history: Bulletin[]; research_report_available: boolean;
+  report_evidence: DisclosureEvidence[]; report_check: DisclosureCheck; pending_report_review?: PendingReportReview | null };
 type LocalObservation = { id: string; snapshot_id: string; recorded_by: string; observed_at: string;
   method_kind: string; outcome: string; environment_summary: string; evidence_summary: string };
 
@@ -98,11 +99,10 @@ export function ChinaDetail({ id, session }: { id: string; session: Session }) {
       ["公告来源", <AdvisoryLink source={data.source_key} url={data.canonical_url} />],
       ["发布日期", data.published_at], ["本地采集", time(data.fetched_at)],
     ]} />
-      <a className="ciw-text-link" download href={`/api/v1/china/advisories/${encodeURIComponent(data.native_id)}/research-report.md`}>
-        下载研究报告（Markdown）
-      </a>
     </Section>
-    <DisclosureDetails items={data.disclosure_evidence} check={data.disclosure_check} />
+    <ReportDisclosure items={data.report_evidence ?? data.disclosure_evidence} check={data.report_check ?? data.disclosure_check}
+      available={data.research_report_available} pending={data.pending_report_review} nativeSnapshot={data.snapshot_id} linkedCve={data.cve_id}
+      href={`/api/v1/china/advisories/${encodeURIComponent(data.native_id)}/research-report.md`} />
     <BulletinObservations bulletin={data} session={session} refreshBulletin={() => setRefresh(n => n + 1)} />
     <Section title="来源历史">
       <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table"><thead><tr><th>采集时间</th><th>标题</th><th>公告标注的 CVE</th><th>PoC/EXP</th><th>来源快照</th></tr></thead>

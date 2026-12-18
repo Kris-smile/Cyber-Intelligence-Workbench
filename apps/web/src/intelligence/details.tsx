@@ -2,8 +2,9 @@ import { useState } from "react";
 import { request } from "../api";
 import type { Session } from "../api";
 
-import { DisclosureDetails, PlatformReferences, ReviewLink, locationLabel, observationLabel, upstreamTimeLabel } from "./editions";
+import { ReportDisclosure, PlatformReferences, ReviewLink, locationLabel, observationLabel, upstreamTimeLabel } from "./editions";
 import { DisclosureSubmission } from "./disclosure-suggestion";
+import { DocumentActions } from "./document-preview";
 import { Button } from "../components/button";
 import { ArtifactTable, VulnerabilityTable, componentName } from "./catalogs";
 import type {
@@ -37,11 +38,11 @@ export function VulnerabilityView({ id }: { id: string }) {
             ]} />
             <div className="ciw-digest-links ciw-panel-link">
               <a className="ciw-text-link" href={`#/research-tasks/new/${encodeURIComponent(data.cve_id)}`}>新建修复核查任务 →</a>
-              <a className="ciw-text-link" download href={`/api/v1${path}/research-report.md`}>下载研究报告（Markdown）</a>
-              <a className="ciw-text-link" download href={`/api/v1${path}/inventory-rule`}>下载资产清单核查规则（JSON）</a>
+              <DocumentActions href={`/api/v1${path}/inventory-rule`} title="资产清单核查规则（JSON）" format="json" />
             </div>
           </Section>
-          <DisclosureDetails items={data.disclosure_evidence} check={data.disclosure_check} />
+          <ReportDisclosure items={data.disclosure_evidence} check={data.disclosure_check}
+            available={data.research_report_available} pending={data.pending_report_review} href={`/api/v1${path}/research-report.md`} />
           <Section title="受影响组件">
             {data.ranges.length ? (
               <div className="ciw-table-wrap"><table className="ciw-table">
@@ -150,8 +151,9 @@ function RevisionsView({ path }: { path: string }) {
               <tbody>{data.map((revision) => (
                 <tr key={revision.id ?? revision.revision_no}><td>{revision.revision_no}</td><td>{time(revision.effective_at)}</td>
                   <td><Badge value={revision.severity} /></td><td><Badge value={revision.lifecycle_status} /></td>
-                  <td><Badge value={revision.kev_status} /></td><td><a className="ciw-text-link" download
-                    href={`/api/v1${path}/inventory-rule?revision=${revision.revision_no}`}>下载第 {revision.revision_no} 版规则</a></td></tr>
+                  <td><Badge value={revision.kev_status} /></td><td><DocumentActions
+                    href={`/api/v1${path}/inventory-rule?revision=${revision.revision_no}`}
+                    title={`第 ${revision.revision_no} 版规则`} format="json" /></td></tr>
               ))}</tbody>
             </table></div> : <Empty>暂无修订。</Empty>}
             <ListPager next={next_cursor} {...pagination} />

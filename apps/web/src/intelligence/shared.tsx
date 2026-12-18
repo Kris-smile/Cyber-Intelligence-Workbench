@@ -44,7 +44,7 @@ const labels: Record<string, string> = {
   high: "高危", critical: "严重", medium: "中危", low: "低危", none: "无", unknown: "未知",
   listed: "已收录", absent: "未收录", not_listed: "未收录",
   published: "已发布", reserved: "已预留", rejected: "已拒绝", withdrawn: "已撤回",
-  reported: "已报告", public: "已披露", undisclosed: "未披露",
+  reported: "已报告", public: "已公开", undisclosed: "未披露",
   disputed: "有分歧", asserted: "已声明", retracted: "已撤回",
   parsed: "已解析", unparsed: "待解析", unresolved: "待确认",
   pending: "待确认", available: "可用", unavailable: "不可用",

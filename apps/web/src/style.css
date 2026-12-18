@@ -464,6 +464,26 @@ body {
 .ciw-article h2, .ciw-article h3 { font-weight: 650; margin-bottom: .5rem; }
 .ciw-article h2 { font-size: 1.35rem; }
 .ciw-article p { line-height: 1.7; }
+.ciw-document-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.ciw-document-actions button { cursor: pointer; text-align: start; }
+.ciw-document-actions a { font-size: .85em; }
+.ciw-document-actions + .ciw-document-actions { margin-block-start: .3rem; }
+.ciw-document-dialog {
+  width: min(52rem, calc(100% - 2rem)); max-height: 85dvh; margin: auto;
+  border: 1px solid var(--ciw-line); border-radius: .625rem;
+  background: var(--ciw-surface); color: var(--ciw-ink);
+}
+.ciw-document-dialog[open] { display: flex; flex-direction: column; }
+.ciw-document-dialog::backdrop { background: rgb(5 11 16 / .78); }
+.ciw-document-header {
+  display: flex; gap: .75rem; justify-content: space-between; align-items: center;
+  padding: .75rem 1rem; border-bottom: 1px solid var(--ciw-line);
+}
+.ciw-document-header h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+.ciw-document-header button { flex: none; }
+.ciw-document-body { overflow: auto; overscroll-behavior: contain; padding: 1.25rem; }
+.ciw-document-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ciw-document-body .ciw-article { border: 0; padding: 0; }
 .ciw-report-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 
 .ciw-overview-toolbar {

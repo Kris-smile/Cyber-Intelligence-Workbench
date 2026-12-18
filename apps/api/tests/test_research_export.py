@@ -1,14 +1,14 @@
 """Exports keep claimed impact, disclosure attribution and local outcomes distinct."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from ciw import auth, research_export
+from ciw import auth, china_api, intel_api, research_export, research_library
 from ciw.china_import import import_advisories
 from ciw.china_schema import china_advisory_snapshots, china_observations
-from ciw.intel_schema import vulnerabilities
+from ciw.intel_schema import source_records, vulnerabilities
 from ciw.intel_store import Claim, SourceBatch, ingest_batch
 from ciw.main import app
 from ciw.research_schema import research_results, research_tasks
@@ -65,7 +65,9 @@ def test_report_links_authoritative_bulletins_and_marks_corrections(db, monkeypa
 def test_china_only_export_keeps_original_identity(db, monkeypatch):
     with db.begin() as conn:
         users.metadata.create_all(conn, tables=(china_advisory_snapshots, china_observations, audit_events))
-        import_advisories(conn, [fixture_advisory(disclosures=[{"kind": "exp", "status": "withdrawn"}])])
+        import_advisories(conn, [fixture_advisory(disclosures=[
+            {"kind": "poc", "status": "public"}, {"kind": "exp", "status": "withdrawn"},
+        ])])
     monkeypatch.setattr(research_export, "engine", lambda: db)
     monkeypatch.setattr(auth, "limit", lambda *_: None)
     monkeypatch.setitem(app.dependency_overrides, auth.session, lambda: ({"id": uuid4(), "role": "analyst"}, "fixture"))
@@ -73,4 +75,119 @@ def test_china_only_export_keeps_original_identity(db, monkeypatch):
         reply = client.get("/api/v1/china/advisories/CNVD-2099-00001/research-report.md")
         assert reply.status_code == 200, reply.text
         assert "CNVD-2099-00001 漏洞研究报告" in reply.text and "EXP：已撤回" in reply.text
-        assert "公告明示的 CVE：未知" in reply.text and "PoC：未知" in reply.text
+        assert "公告明示的 CVE：未知" in reply.text and "PoC：已公开" in reply.text
+
+
+def test_reports_require_current_public_poc_and_keep_sources(db, monkeypatch):
+    with db.begin() as conn:
+        users.metadata.create_all(conn, tables=(china_advisory_snapshots, china_observations, audit_events,
+                                                research_tasks, research_results))
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START, Claim(CVE, "title", "Fixture", "/title")),)))
+    for service in (research_export, china_api, intel_api):
+        monkeypatch.setattr(service, "engine", lambda: db)
+    monkeypatch.setattr(auth, "limit", lambda *_: None)
+    monkeypatch.setitem(app.dependency_overrides, auth.session, lambda: ({"id": uuid4(), "role": "analyst"}, "fixture"))
+    paths = [f"/api/v1/vulnerabilities/{CVE}", "/api/v1/china/advisories/CNVD-2099-00001"]
+    with TestClient(app) as client:
+        for day, (disclosures, eligible) in enumerate((
+            ([], False), ([{"kind": "poc", "status": "reported"}, {"kind": "exp", "status": "public"}], False),
+            ([{"kind": "unknown", "status": "public"}], False), ([{"kind": "poc", "status": "public"}], True),
+            ([{"kind": "poc", "status": "withdrawn"}], False),
+        ), start=1):
+            with db.begin() as conn:
+                bulletin = fixture_advisory(cve_id=CVE, disclosures=disclosures,
+                                           source_updated_at=f"2099-02-{day:02}T10:00:00Z")
+                import_advisories(conn, [bulletin])
+            for path in paths:
+                detail = client.get(path).json()["data"]
+                assert detail["research_report_available"] is eligible
+                response = client.get(path + "/research-report.md")
+                if eligible:
+                    assert response.status_code == 200 and "PoC：已公开" in response.text
+                else:
+                    assert response.status_code == 404
+                    assert response.json()["error"]["code"] == "research_report_unavailable"
+                if path.startswith("/api/v1/china/"):
+                    assert detail["canonical_url"] == bulletin.canonical_url
+                    assert detail["history"][0]["snapshot_id"] == detail["snapshot_id"]
+
+
+def test_independent_current_sources_govern_all_report_entries(db, monkeypatch):
+    actor = uuid4()
+    first = fixture_advisory(cve_id=CVE, disclosures=[{"kind": "poc", "status": "public"}])
+    second = fixture_advisory(cve_id=CVE, source_key="cnnvd", native_id="CNNVD-209901-001",
+                              canonical_url="https://www.cnnvd.org.cn/frontend/detail?id=fixture",
+                              disclosures=[{"kind": "poc", "status": "public"}])
+    with db.begin() as conn:
+        users.metadata.create_all(conn, tables=(china_advisory_snapshots, china_observations, audit_events,
+                                                research_tasks, research_results))
+        conn.execute(users.insert().values(id=actor, login_key="fixture", password_hash="unused", role="analyst"))
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START, Claim(CVE, "title", "Fixture", "/title")),)))
+        conn.execute(research_tasks.insert().values(id=uuid4(), vulnerability_id=conn.scalar(select(vulnerabilities.c.id)),
+            owner_id=actor, title="Fixture", objective="Check"))
+        import_advisories(conn, [first, second])
+        snapshots = dict(conn.execute(select(source_records.c.external_key, source_records.c.current_snapshot_id)
+                                     .where(source_records.c.external_key.in_([first.native_id, second.native_id]))).all())
+        for snapshot in snapshots.values():
+            conn.execute(china_observations.insert().values(id=uuid4(), recorded_by=actor, snapshot_id=snapshot,
+                method_kind="inventory", outcome="inconclusive", environment_summary="Fixture", evidence_summary="Fixture",
+                observed_at=START))
+    for module in (intel_api, china_api, research_library, research_export):
+        monkeypatch.setattr(module, "engine", lambda: db)
+    monkeypatch.setattr(auth, "limit", lambda *_: None)
+    monkeypatch.setitem(app.dependency_overrides, auth.session, lambda: ({"id": actor, "role": "analyst"}, "fixture"))
+    paths = [f"vulnerabilities/{CVE}", *(f"china/advisories/{b.native_id}" for b in (first, second))]
+    with TestClient(app, base_url="http://testserver/api/v1/") as client:
+        for step, withdrawn in enumerate((None, first, second)):
+            if withdrawn:
+                revised = fixture_advisory(**{**withdrawn.model_dump(), "source_updated_at": "2099-01-30T10:00:00Z",
+                                              "disclosures": [{"kind": "poc", "status": "withdrawn"}]})
+                with db.begin() as conn:
+                    import_advisories(conn, [revised])
+            remaining = [b.native_id for b in (first, second)[step:]]
+            eligible = bool(remaining)
+            catalog = client.get("public-artifacts/catalog", params={"q": CVE}).json()["data"]
+            assert {row["native_id"] for row in catalog} == set(remaining)
+            for path in paths:
+                detail = client.get(path).json()["data"]
+                assert detail["research_report_available"] is eligible
+                if "native_id" in detail:
+                    evidence = detail["report_evidence"]
+                    own, = detail["disclosure_evidence"]
+                    assert own["snapshot_id"] == detail["snapshot_id"]
+                    assert detail["report_check"]["total"] == 3
+                else:
+                    evidence = detail["disclosure_evidence"]
+                assert {x["source_key"]: x["status"] for x in evidence} == {
+                    b.source_key: "public" if b.native_id in remaining else "withdrawn" for b in (first, second)}
+                response = client.get(path + "/research-report.md")
+                if eligible:
+                    assert response.is_success
+                    assert all(b.canonical_url in response.text for b in (first, second))
+                else:
+                    assert response.status_code == 404 and response.json()["error"]["code"] == "research_report_unavailable"
+            items = client.get("research-library").json()["data"]["items"]
+            assert len(items) == 3 and all(i["research_report_available"] is eligible for i in items)
+        for snapshot in snapshots.values():
+            historical = client.get(f"source-snapshots/{snapshot}").json()["data"]
+            assert historical["disclosure_review"]["observations"][0]["status"] == "public"
+
+
+def test_shared_material_keeps_both_international_advisory_claims(db):
+    from ciw.disclosure import disclosure_by_cve
+    from ciw.public_poc import catalog_query
+
+    def bulletin(when, status):
+        claim = Claim(CVE, "public_disclosure", {"identity_key": "synthetic:shared", "kind": "poc",
+                      "status": status}, "/references")
+        return record(CVE, when, claim)
+
+    with db.begin() as conn:
+        china_advisory_snapshots.create(conn)
+        for source in ("cve_program", "nvd"):
+            ingest_batch(conn, source, SourceBatch((bulletin(START, "public"),)))
+        assert {row.source_key for row in conn.execute(catalog_query(CVE))} == {"cve_program", "nvd"}
+        ingest_batch(conn, "cve_program", SourceBatch((bulletin(START + timedelta(days=1), "withdrawn"),)))
+        assert {x["source_key"]: x["status"] for x in disclosure_by_cve(conn, [CVE])[CVE]} == {
+            "cve_program": "withdrawn", "nvd": "public"}
+        assert [row.source_key for row in conn.execute(catalog_query(CVE))] == ["nvd"]

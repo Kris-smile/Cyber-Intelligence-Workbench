@@ -1,4 +1,5 @@
-import type { AnalystObservation, DisclosureCheck, DisclosureEvidence, DisclosureObservation } from "./contracts";
+import type { AnalystObservation, DisclosureCheck, DisclosureEvidence, DisclosureObservation, PendingReportReview } from "./contracts";
+import { DocumentActions } from "./document-preview";
 import { Section, label, time } from "./shared";
 
 export const officialSources: Record<string, string> = {
@@ -34,7 +35,8 @@ export function ReviewLink({ observation }: { observation: AnalystObservation })
   </a>;
 }
 
-export function AdvisoryLink({ url, source }: { url: string; source: string }) {
+export function AdvisoryLink({ url, source }: { url: string | null; source: string }) {
+  if (!url) return <>{officialSources[source] ?? source}</>;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return <>{source}</>; }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) return <>{source}</>;
@@ -94,9 +96,37 @@ export function DisclosureCell({ items = [], check }: DisclosureProps) {
   </>;
 }
 
-export function DisclosureDetails({ items = [], check }: DisclosureProps) {
-  return <Section title="PoC/EXP 披露依据">
+function unavailableReason(items: DisclosureEvidence[]) {
+  const poc = items.filter(item => item.kind === "poc");
+  if (poc.some(item => item.status === "reported")) return "来源提及 PoC，尚未明确其已公开。";
+  if (poc.some(item => item.status === "withdrawn")) return "当前来源记录了 PoC 撤回，尚无其他公开依据。";
+  if (items.some(item => item.kind === "unknown")) return "来源列出了相关材料，但未明确其为公开 PoC。";
+  if (items.length && items.every(item => item.kind === "exp")) return "当前来源仅有 EXP 声明，尚无公开 PoC 依据。";
+  return "当前没有公告声明或已采纳的审核记录表明 PoC 已公开。";
+}
+
+type ReportProps = DisclosureProps & {
+  available: boolean;
+  href: string;
+  pending?: PendingReportReview | null;
+  nativeSnapshot?: string;
+  linkedCve?: string | null;
+};
+
+export function ReportDisclosure({ items = [], check, available, href, pending, nativeSnapshot, linkedCve }: ReportProps) {
+  const example = check?.snapshot_id ?? nativeSnapshot;
+  return <Section title="研究报告与披露依据">
+    {available && items.some(item => item.kind === "poc" && item.status === "withdrawn") &&
+      <p>仍有当前依据确认 PoC 已公开，报告继续可用。下表列出了各自的公开与撤回记录。</p>}
+    {available ? <DocumentActions href={href} title="研究报告（Markdown）" format="markdown" />
+      : <p><strong>暂无研究报告。</strong>{unavailableReason(items)}</p>}
+    {pending && <p>有一条关于公开 PoC 的 AI 建议待人工审核。{" "}
+      <a className="ciw-text-link" href={`#/ai-runs/${encodeURIComponent(pending.run_id)}`}>查看待审建议</a> · {" "}
+      <a className="ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(pending.snapshot_id)}`}>建议引用的快照</a>
+    </p>}
+    {linkedCve && <p>核查范围包括本公告及明示关联 {linkedCve} 的其他公告。</p>}
     <DisclosureSummary items={items} check={check} />
+    {!items.length && example && <a className="ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(example)}`}>查看来源快照</a>}
     {items.length > 0 && <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
       <thead><tr><th scope="col">披露判断</th><th scope="col">公告来源</th><th scope="col">证据位置</th>
         <th scope="col">采集时间</th><th scope="col">核查时间</th><th scope="col">核查依据</th></tr></thead>
@@ -104,7 +134,9 @@ export function DisclosureDetails({ items = [], check }: DisclosureProps) {
         <td data-label="披露判断">{observationLabel(item)}<span className="ciw-cell-description">
           {item.attribution === "analyst_review" ? "人工确认" : "公告声明"}
         </span></td>
-        <td data-label="公告来源"><AdvisoryLink source={item.source_key} url={item.source_url} />
+        <td data-label="公告来源">{nativeSnapshot && <span className="ciw-cell-description">
+          {item.snapshot_id === nativeSnapshot ? "本公告" : "关联 CVE 的其他公告"}
+        </span>}<AdvisoryLink source={item.source_key} url={item.source_url} />
           {item.snapshot_id && <a className="ciw-cell-description ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(item.snapshot_id)}`}>查看快照</a>}
         </td>
         <td data-label="证据位置">{locationLabel(item.evidence_location)}<PlatformReferences platforms={item.reference_platforms} /></td>

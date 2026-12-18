@@ -4,10 +4,10 @@ from html import escape
 import re
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 
-from ciw.china_api import advisory_query, current_query, include_evidence, record, snap
+from ciw.china_api import advisory_query, attach_report_evidence, current_query, include_evidence, record, snap
 from ciw.china_import import NATIVE_IDS, official_article
 from ciw.config import engine
 from ciw.impact import impact_dimensions
@@ -19,6 +19,7 @@ from ciw.intel_schema import (
 )
 from ciw.inventory_rules import rule_for
 from ciw.native_observations import native_observations
+from ciw.public_poc import report_identifiers
 from ciw.research_schema import research_results, research_tasks
 
 router = APIRouter()
@@ -144,11 +145,17 @@ def disclosure_lines(conn, evidence, cve_id):
     return lines
 
 
+def require_public_poc(available):
+    if not available:
+        raise HTTPException(404, "research_report_unavailable")
+
+
 def render_report(conn, cve_id):
     v, rev = vulnerabilities.c, vulnerability_revisions.c
     data = one(conn, select(v.cve_id, v.first_seen_at, vulnerability_revisions).select_from(
         vulnerabilities.join(vulnerability_revisions, v.current_revision_id == rev.id)
     ).where(v.cve_id == cve_id), "cve_not_found")
+    require_public_poc(report_identifiers(conn, [cve_id]))
     attach_disclosure(conn, [data])
     projection = data["projection"]
     lifecycle = {"published": "已公开", "reserved": "保留", "rejected": "已拒绝", "unknown": "未知"}
@@ -227,7 +234,9 @@ def export_report(cve_id: str):
 def export_china_report(native_id: str):
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         row = one(conn, current_query.where(record.external_key == native_id.upper()), "advisory_not_found")
+        require_public_poc(report_identifiers(conn, [row["cve_id"] or row["native_id"]]))
         include_evidence(conn, [row], international=True)
+        attach_report_evidence(conn, row)
         identifier = row["native_id"]
         url = public_url(row["source_key"], identifier, row["cve_id"], row["canonical_url"])
         lines = [f"# {identifier} 漏洞研究报告", "", literal(row["title"]), "",
@@ -236,8 +245,8 @@ def export_china_report(native_id: str):
                  f"- 当前快照 `{row['snapshot_id']}` · 公告明示的 CVE：{row['cve_id'] or '未知'}"]
         if url:
             lines.append(f"- [来源公告](<{url}>)")
-        lines.extend(["", "## 当前公告的公开披露证据", "",
-                      *disclosure_lines(conn, row["disclosure_evidence"], row["cve_id"]), "", "## 公告修订记录", ""])
+        lines.extend(["", "## 本公告及明示关联漏洞的披露依据", "",
+                      *disclosure_lines(conn, row["report_evidence"], row["cve_id"]), "", "## 公告修订记录", ""])
         history = conn.execute(advisory_query.where(record.id == row["id"])
             .order_by(snap.fetched_at.desc(), snap.id.desc()).limit(DISPLAY_LIMIT+1)).mappings().all()
         for entry in history[:DISPLAY_LIMIT]:

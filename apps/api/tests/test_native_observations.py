@@ -36,7 +36,8 @@ def test_native_observations_are_fenced_idempotent_and_retained(db, monkeypatch)
         assert client.post(note_url, json={**body, "outcome": "confirmed"},
                            headers={"Idempotency-Key": "save"}).status_code == 409
         with db.begin() as conn:
-            import_advisories(conn, [fixture_advisory(source_updated_at="2099-01-02T00:00:00Z", title="New bulletin")])
+            import_advisories(conn, [fixture_advisory(source_updated_at="2099-01-02T00:00:00Z", title="New bulletin",
+                                                      disclosures=[{"kind": "poc", "status": "public"}])])
             second = str(conn.scalar(select(china_advisory_snapshots.c.snapshot_id)
                                      .where(china_advisory_snapshots.c.title == "New bulletin")))
         assert client.post(note_url, json=body, headers={"Idempotency-Key": "save"}).json() == original.json()

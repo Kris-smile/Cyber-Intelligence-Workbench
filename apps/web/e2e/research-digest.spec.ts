@@ -17,6 +17,8 @@ const entry = {
 };
 
 test("rolling briefing keeps disclosure kinds and timestamps distinct across windows and pagination", async ({ page }) => {
+  let downloads = 0;
+  page.on("download", () => { downloads++; });
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -33,15 +35,24 @@ test("rolling briefing keeps disclosure kinds and timestamps distinct across win
     }
     if (path === "/api/v1/settings") return reply({timezone: "Asia/Shanghai"});
     if (path === "/api/v1/reports") return reply([]);
+    if (path.endsWith("/research-digest.md")) {
+      expect(url.searchParams.get("published_only")).toBe("true");
+      expect(url.searchParams.get("hours")).toBe("72");
+      return route.fulfill({ contentType: "text/markdown", body: "# 合成本期精选\n\n- 已按窗口筛选",
+        headers: { "Content-Disposition": "attachment; filename=fixture.md" } });
+    }
+    if (path.endsWith("/research-report.md")) return route.fulfill({ contentType: "text/markdown",
+      body: "# 合成研究报告\n\n## 当前披露依据\n\n&lt;em&gt;按文字显示的来源摘要&lt;/em&gt;\n\n- [cve\\_program](<https://www.cve.org/>) · 快照 `fixture-source`" });
+    if (path.endsWith("/inventory-rule")) return route.fulfill({ json: { revision: Number(url.searchParams.get("revision") ?? 2) } });
     if (path.endsWith("/revisions")) return reply([{ id: "r1", revision_no: 1, ...entry }]);
-    if (path.endsWith(cve)) return reply({ ...entry, field_provenance: {}, claims: [], ranges: [], artifacts: [] });
+    if (path.endsWith(cve)) return reply({ ...entry, research_report_available: true, field_provenance: {}, claims: [], ranges: [], artifacts: [] });
     return route.fulfill({ status: 404 });
   });
   await page.goto("/#/reports");
   await page.getByRole("link", { name: "研究选题速览" }).click();
   await expect(page.getByRole("heading", { name: "研究选题速览" })).toBeVisible();
   const article = page.getByRole("article");
-  await expect(article).toContainText("PoC 已披露");
+  await expect(article).toContainText("PoC 已公开");
   await expect(article).toContainText("EXP 未知");
   await expect(article).toContainText("类型未注明 已报告");
   await expect(article).toContainText("来源分歧");
@@ -66,12 +77,33 @@ test("rolling briefing keeps disclosure kinds and timestamps distinct across win
   await expect(article.locator("footer")).toContainText("本地观察");
   await page.getByRole("button", { name: "最近 72 小时" }).click();
   await expect(page.getByRole("link", { name: /下载本期精选/ })).toHaveAttribute("href", "/api/v1/research-digest.md?hours=72&recent_only=true&published_only=true");
+  const preview = page.getByRole("button", { name: /预览本期精选/ });
+  await preview.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "合成本期精选" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
   await expect(page.getByText("该窗口内暂无已入库的漏洞变化。", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "最近 48 小时" }).click();
   await page.getByRole("link", { name: cve, exact: true }).click();
   await expect(page.getByRole("link", { name: "下载研究报告（Markdown）" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/research-report.md`);
   await expect(page.getByRole("link", { name: "下载资产清单核查规则（JSON）" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/inventory-rule`);
   await expect(page.getByRole("link", { name: "下载第 1 版规则" })).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/inventory-rule?revision=1`);
+  await page.getByRole("button", { name: /预览研究报告/ }).click();
+  await expect(dialog.getByRole("heading", { name: "当前披露依据" })).toBeVisible();
+  await expect(dialog.getByText("<em>按文字显示的来源摘要</em>")).toBeVisible();
+  await expect(dialog.locator("em")).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "cve_program" })).toHaveAttribute("href", "https://www.cve.org/");
+  await expect(dialog.locator("code")).toHaveText("fixture-source");
+  await dialog.getByRole("button", { name: "关闭预览" }).click();
+  for (const [name, revision] of [["预览资产清单核查规则（JSON）", 2], ["预览第 1 版规则", 1]] as const) {
+    await page.getByRole("button", { name }).click();
+    await expect(dialog.locator("pre")).toHaveText(JSON.stringify({ revision }, null, 2));
+    await page.keyboard.press("Escape");
+  }
+  expect(downloads).toBe(0);
 });
 
 test("research library links observations and revision exports from a single file", async ({ page }) => {
@@ -81,10 +113,10 @@ test("research library links observations and revision exports from a single fil
       ? { user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" }
       : url.pathname.endsWith("/research-library")
         ? { items: url.searchParams.get("q") ? [] : [{identifier: cve, kind: "cve", cve_id: cve, title: "合成核查对象", task_count: 2,
-            result_count: 1, latest_task_id: "latest-task", latest_result: {method_kind: "inventory",
+            result_count: 1, research_report_available: true, latest_task_id: "latest-task", latest_result: {method_kind: "inventory",
               outcome: "inconclusive", observed_at: when, task_id: "evidence-task"}},
             {identifier: "CNVD-FIXTURE", kind: "china", cve_id: null, title: "合成中国公告", task_count: 0, result_count: 1,
-              latest_task_id: null, latest_result: {method_kind: "patch", outcome: "confirmed", observed_at: when, task_id: null}}], total: 2, page: 1,
+              research_report_available: false, latest_task_id: null, latest_result: {method_kind: "patch", outcome: "confirmed", observed_at: when, task_id: null}}], total: 2, page: 1,
             page_size: 25, total_pages: 1 }
         : [];
     await route.fulfill({json: {data}});
@@ -92,9 +124,10 @@ test("research library links observations and revision exports from a single fil
   await page.goto("/#/research-tasks");
   await page.getByRole("link", {name: "研究知识库"}).click();
   await expect(page.getByRole("link", {name: "最近任务"})).toHaveAttribute("href", "#/research-tasks/latest-task");
-  await expect(page.getByRole("row").filter({hasText: cve}).getByRole("link", {name: "研究报告"})).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/research-report.md`);
+  await expect(page.getByRole("row").filter({hasText: cve}).getByRole("link", {name: "下载研究报告"})).toHaveAttribute("href", `/api/v1/vulnerabilities/${cve}/research-report.md`);
   const native = page.getByRole("row").filter({hasText: "CNVD-FIXTURE"});
-  await expect(native.getByRole("link", {name: "研究报告"})).toHaveAttribute("href", "/api/v1/china/advisories/CNVD-FIXTURE/research-report.md");
+  await expect(native.getByRole("link", {name: "查看来源记录"})).toHaveAttribute("href", "#/vulnerabilities/china/CNVD-FIXTURE");
+  await expect(native.getByRole("button", {name: /预览研究报告/})).toHaveCount(0);
   await expect(native.getByRole("link", {name: "最近任务"})).toHaveCount(0);
   await page.getByLabel("搜索研究档案").fill("missing fixture");
   await page.getByRole("button", {name: "查询", exact: true}).click();

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { componentName } from "./catalogs";
 import type { DisclosureEvidence } from "./contracts";
+import { DocumentActions } from "./document-preview";
 import { AdvisoryLink, PlatformReferences, ReviewLink, locationLabel, observationLabel } from "./editions";
 import { Badge, DataView, Empty, label, time, useData } from "./shared";
 import { sourceNames } from "./sources";
@@ -122,7 +123,7 @@ export function ResearchDigestView() {
       <label className="ciw-consent"><input type="checkbox" checked={publishedOnly}
         onChange={e => { setPublishedOnly(e.target.checked); setPage(1); }} />仅看窗口内首次披露</label>
       <button type="button" className="ciw-secondary" onClick={reload}>刷新速览</button>
-      <a className="ciw-text-link" href={`/api/v1/research-digest.md?${filters}`} download>下载本期精选（最多 15 条，Markdown）</a>
+      <DocumentActions href={`/api/v1/research-digest.md?${filters}`} title="本期精选（最多 15 条，Markdown）" format="markdown" />
     </div>
     <DataView state={state} onRetry={reload}>{({ data }) => <>
       <p className="ciw-window">本地观察窗口 {time(data.window_start)} 至 {time(data.window_end)} · 共 {data.total.toLocaleString("zh-CN")} 条漏洞</p>

@@ -10,22 +10,33 @@ from ciw.intel_schema import data_sources, source_records, source_snapshots
 from ciw.schema import jobs, users
 
 
+def accepted_disclosure_reviews():
+    """Select suggestions with a successful run and a currently accepted review."""
+    runs, reviews = ai_runs.c, ai_reviews.c
+    # The decision predicate belongs after LIMIT: a later rejection supersedes an acceptance.
+    latest = select(reviews.id, reviews.reviewer_id, reviews.created_at, reviews.decision).where(
+        reviews.ai_run_id == runs.id,
+    ).order_by(reviews.created_at.desc(), reviews.id.desc()).limit(1).lateral()
+    return select(
+        runs.id.label("run_id"), runs.snapshot_id, runs.output, runs.inputs[0]["locator"].astext.label("location"),
+        latest.c.id.label("review_id"), latest.c.created_at, users.c.login_key,
+    ).select_from(ai_runs.join(jobs, jobs.c.id == runs.job_id)
+                  .join(latest, true()).join(users, users.c.id == latest.c.reviewer_id)).where(
+        runs.agent_key == "disclosure_suggestion", jobs.c.state == "succeeded",
+        latest.c.decision == "accepted", runs.output["status"].astext.in_(("public", "reported", "withdrawn")),
+    ).subquery()
+
+
 def reviewed_observations(connection, *, cve_ids=(), snapshot_ids=(), cna_only=False):
     """Group by CVE for current projections or by snapshot for exact historical reads."""
     grouped = defaultdict(list)
     if not cve_ids and not snapshot_ids:
         return grouped
-    runs, reviews, snaps = ai_runs.c, ai_reviews.c, source_snapshots.c
-    records, sources = source_records.c, data_sources.c
-    # The decision predicate belongs after LIMIT: a later rejection supersedes an acceptance.
-    latest = select(reviews.id, reviews.reviewer_id, reviews.created_at, reviews.decision).where(
-        reviews.ai_run_id == runs.id,
-    ).order_by(reviews.created_at.desc(), reviews.id.desc()).limit(1).lateral()
-    tables = (ai_runs.join(jobs, jobs.c.id == runs.job_id)
-              .join(source_snapshots, snaps.id == runs.snapshot_id)
+    accepted = accepted_disclosure_reviews()
+    snaps, records, sources = source_snapshots.c, source_records.c, data_sources.c
+    tables = (accepted.join(source_snapshots, snaps.id == accepted.c.snapshot_id)
               .join(source_records, records.id == snaps.record_id)
-              .join(data_sources, sources.id == records.source_id)
-              .join(latest, true()).join(users, users.c.id == latest.c.reviewer_id))
+              .join(data_sources, sources.id == records.source_id))
     if snapshot_ids:
         group = snaps.id
         selected = snaps.id.in_(snapshot_ids)
@@ -39,14 +50,9 @@ def reviewed_observations(connection, *, cve_ids=(), snapshot_ids=(), cna_only=F
             group = func.coalesce(china.cve_id, records.external_key)
         selected = records.active & (records.current_snapshot_id == snaps.id) & match
     query = select(
-        group.label("group_key"), runs.id.label("run_id"), runs.snapshot_id, runs.output,
-        runs.inputs[0]["locator"].astext.label("location"), sources.key.label("source_key"),
+        group.label("group_key"), accepted, sources.key.label("source_key"),
         snaps.response_meta["canonical_url"].astext.label("source_url"), snaps.fetched_at, snaps.upstream_updated_at,
-        latest.c.id.label("review_id"), latest.c.created_at, users.c.login_key,
-    ).select_from(tables).where(
-        selected, runs.agent_key == "disclosure_suggestion", jobs.c.state == "succeeded",
-        latest.c.decision == "accepted", runs.output["status"].astext.in_(("public", "reported", "withdrawn")),
-    ).order_by(latest.c.created_at.desc(), latest.c.id.desc())
+    ).select_from(tables).where(selected).order_by(accepted.c.created_at.desc(), accepted.c.review_id.desc())
     for row in connection.execute(query):
         grouped[row.group_key].append({
             "attribution": "analyst_review", "kind": row.output["kind"], "status": row.output["status"],

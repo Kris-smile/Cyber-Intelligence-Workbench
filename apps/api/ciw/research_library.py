@@ -6,6 +6,7 @@ from sqlalchemy import Uuid, exists, func, literal, or_, select, true, union_all
 
 from ciw.china_schema import china_advisory_snapshots, china_observations
 from ciw.config import engine
+from ciw.public_poc import report_identifiers
 from ciw.intel_api import Search, expensive, rows
 from ciw.intel_schema import source_records, source_snapshots, vulnerabilities, vulnerability_revisions
 from ciw.research_schema import research_results, research_tasks
@@ -97,7 +98,9 @@ def research_library(q: Search = None, page: Annotated[int, Query(ge=1)] = 1):
                        last.c.method_kind, last.c.outcome, last.c.observed_at, last.c.task_id
                        ).select_from(visible.outerjoin(last, true())).order_by(visible.c.updated.desc(), visible.c.identifier)
         items = rows(conn, query)
+        available = report_identifiers(conn, {item["cve_id"] or item["identifier"] for item in items})
     for item in items:
+        item["research_report_available"] = (item["cve_id"] or item["identifier"]) in available
         latest = {key: item.pop(key) for key in ("method_kind", "outcome", "observed_at", "task_id")}
         item["latest_result"] = latest if latest["method_kind"] else None
     return {"data": {"total": total, "page": page, "total_pages": pages, "page_size": PAGE_SIZE, "items": items}}

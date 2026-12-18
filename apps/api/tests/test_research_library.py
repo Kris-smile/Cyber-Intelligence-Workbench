@@ -42,6 +42,7 @@ def test_library_groups_by_cve_and_excludes_superseded_rows(db, monkeypatch):
         data = response.json()["data"]
         assert (data["total"], data["page"], data["total_pages"], data["page_size"]) == (1, 1, 1, 25)
         item, = data["items"]
+        assert item["research_report_available"] is False
         assert item["task_count"] == 2 and item["result_count"] == 1 and item["cve_id"] == CVE
         assert item["latest_result"]["task_id"] == str(earlier) and item["latest_result"]["outcome"] == "confirmed"
         assert item["latest_task_id"] == str(later)
@@ -65,7 +66,7 @@ def test_native_and_cve_knowledge_entries_paginate_together(db, monkeypatch):
                 method_kind="inventory", outcome="confirmed", observed_at=at, created_at=at,
                 environment_summary="Fixture", evidence_summary="Fixture"))
         import_advisories(conn, [fixture_advisory(cve_id=CVE, title="Revised bulletin",
-                                                   source_updated_at="2099-03-03T10:00:00Z")])
+            disclosures=[{"kind": "poc", "status": "public"}], source_updated_at="2099-03-03T10:00:00Z")])
     monkeypatch.setattr(research_library, "engine", lambda:db)
     monkeypatch.setattr(research_library, "PAGE_SIZE", 1)
     first = research_library.research_library(CVE, 1)["data"]
@@ -76,8 +77,10 @@ def test_native_and_cve_knowledge_entries_paginate_together(db, monkeypatch):
     assert native["latest_task_id"] is None and native["latest_result"]["task_id"] is None
     assert native["title"] == "Revised bulletin" and native["latest_result"]["observed_at"] == START+timedelta(hours=2)
     second, = research_library.research_library(CVE, 2)["data"]["items"]
+    assert native["research_report_available"] and second["research_report_available"]
     assert second["kind"] == "cve" and second["identifier"] == second["cve_id"] == CVE
     assert research_library.research_library(native_id, 1)["data"]["total"] == 1
     with db.begin() as conn:
         conn.execute(source_records.update().where(source_records.c.external_key == native_id).values(active=False))
     assert research_library.research_library(native_id, 1)["data"]["total"] == 0
+    assert research_library.research_library(CVE, 1)["data"]["items"][0]["research_report_available"] is False

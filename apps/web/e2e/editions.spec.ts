@@ -289,3 +289,75 @@ for (const catalog of [
     await expect(pager.getByLabel('每页条数')).toHaveValue('10');
   });
 }
+
+test("public PoC catalog pages through source-linked vulnerabilities and native bulletins", async ({ page }) => {
+  const pageOne = Array.from({length: 25}, (_, i) => {
+    const id = "CVE-2099-" + (10000 + i);
+    return { cve_id: id, catalog_cve: id, native_id: null, source_key: "nvd", external_key: id,
+      source_url: "https://nvd.nist.gov/vuln/detail/" + id, snapshot_id: "fixture-" + i,
+      observations: [{ kind: "poc", status: "public" }], fetched_at: "2099-01-01T00:00:00Z" };
+  });
+  const nativeId = "CNVD-2099-00001";
+  const native = { ...pageOne[0], cve_id: null, catalog_cve: null, native_id: nativeId, source_key: "cnvd",
+    external_key: nativeId, source_url: "https://www.cnvd.org.cn/flaw/show/" + nativeId, snapshot_id: "native-snapshot" };
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session")) return route.fulfill({json: {data: session}});
+    if (url.pathname !== "/api/v1/public-artifacts/catalog") return route.fulfill({status: 404});
+    const filtered = url.searchParams.get("q") === nativeId;
+    const current = Number(url.searchParams.get("page"));
+    if (filtered) expect(current).toBe(1);
+    const data = filtered || current === 2 ? [native] : pageOne;
+    return route.fulfill({json: {data, pagination: {page: current, page_size: 25,
+      total: filtered ? 1 : 26, total_pages: filtered ? 1 : 2}}});
+  });
+  await page.goto("/#/public-artifacts");
+  const pager = page.getByRole("navigation", {name: "公开 PoC 分页"});
+  await expect(pager).toContainText("共 26 条");
+  await expect(page.getByRole("link", {name: pageOne[0].cve_id})).toHaveAttribute("href", "#/vulnerabilities/" + pageOne[0].cve_id);
+  await pager.getByRole("button", {name: "下一页"}).click();
+  const row = page.getByRole("row").filter({hasText: nativeId});
+  await expect(row).toContainText("PoC · 已公开");
+  await expect(row).toContainText("来源未列 CVE");
+  await expect(row.getByRole("link", {name: nativeId})).toHaveAttribute("href", "#/vulnerabilities/china/" + nativeId);
+  await expect(row.getByRole("link", {name: "CNVD", exact: true})).toHaveAttribute("href", native.source_url);
+  await expect(row.getByRole("link", {name: "查看来源快照"})).toHaveAttribute("href", "#/source-snapshots/native-snapshot");
+  await page.getByLabel("检索公开 PoC").fill(nativeId);
+  await page.getByRole("button", {name: "查询"}).click();
+  await expect(pager).toContainText("共 1 条 · 第 1 / 1 页");
+});
+
+test("mapped bulletin explains a report from another source and preserves the pending review path", async ({ page }) => {
+  const native = "CNVD-2099-00001", cve = "CVE-2099-10001";
+  const path = "/api/v1/china/advisories/" + native;
+  const own = { kind: "poc", status: "withdrawn", source_key: "cnvd", snapshot_id: "own",
+    source_url: `https://www.cnvd.org.cn/flaw/show/${native}` };
+  const other = { kind: "poc", status: "public", source_key: "nvd", snapshot_id: "linked",
+    source_url: `https://nvd.nist.gov/vuln/detail/${cve}` };
+  let accepted = true;
+  await page.route("**/api/v1/**", route => {
+    const endpoint = new URL(route.request().url()).pathname;
+    const responses: Record<string, unknown> = {
+      "/api/v1/session": session,
+      [path]: { native_id: native, cve_id: cve, history: [], source_key: "cnvd", title: "合成公告",
+        snapshot_id: "own", canonical_url: own.source_url, disclosure_evidence: [own],
+        report_evidence: accepted ? [own, other] : [own], report_check: { total: 2, reviewed: 2, references_checked: 1 },
+        research_report_available: accepted, pending_report_review: accepted ? null : { run_id: "fixture", snapshot_id: "linked" } },
+      [path + "/observations"]: [],
+    };
+    return route.fulfill({ json: { data: responses[endpoint] } });
+  });
+  await page.goto("/#/vulnerabilities/china/" + native);
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "研究报告与披露依据" }) });
+  await expect(panel.getByRole("button", { name: /预览研究报告/ })).toBeVisible();
+  await expect(panel).toContainText("仍有当前依据确认 PoC 已公开");
+  const external = panel.getByRole("row").filter({ hasText: "关联 CVE 的其他公告" });
+  await expect(external).toContainText("PoC · 已公开");
+  await expect(external.getByRole("link", { name: "查看快照" })).toHaveAttribute("href", "#/source-snapshots/linked");
+  accepted = false;
+  await page.reload();
+  await expect(panel).toContainText("暂无研究报告");
+  await expect(panel.getByRole("link", { name: /下载研究报告/ })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "查看待审建议" })).toHaveAttribute("href", "#/ai-runs/fixture");
+  await expect(panel.getByRole("link", { name: "建议引用的快照" })).toHaveAttribute("href", "#/source-snapshots/linked");
+});
