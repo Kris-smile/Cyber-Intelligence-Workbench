@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ciw import auth
 from ciw.config import engine
-from ciw.disclosure import attach_disclosure, snapshot_review
+from ciw.disclosure import attach_catalog_checks, attach_disclosure, snapshot_review
 from ciw.disclosure_excerpts import get_excerpts
 from ciw.reviewed_disclosures import reviewed_observations
 from ciw.disclosure_review import get_review_coverage
@@ -202,6 +202,7 @@ def list_vulnerabilities(q: Search = None, severity: SEVERITIES | None = None,
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
         result = catalog_page(connection, query, vulnerabilities.c.cve_id, cursor, limit, scope, number)
         attach_disclosure(connection, result["data"])
+        attach_catalog_checks(connection, result["data"])
         return result
 
 
@@ -210,6 +211,7 @@ def vulnerability(cve_id: str):
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
         data = one(connection, vulnerability_query.where(vulnerabilities.c.cve_id == cve_id.upper()), "cve_not_found")
         attach_disclosure(connection, [data])
+        attach_catalog_checks(connection, [data])
         vuln = data["id"]
         data["ranges"] = rows(connection, select(
             affected_ranges.c.id, affected_ranges.c.component_id, components.c.ecosystem, components.c.namespace, components.c.name,
@@ -347,6 +349,7 @@ def snapshot(snapshot_id: UUID, _current: Session):
         data = one(connection, select(
             prov.id, data_sources.c.key.label("source_key"), source_records.c.external_key, snapshot_url.label("canonical_url"),
             prov.fetched_at, prov.sha256, prov.upstream_updated_at, prov.byte_size,
+            prov.response_meta["reference_reviewed"].as_boolean().label("reference_reviewed"),
             prov.response_meta["upstream_sha256"].astext.label("upstream_sha256"),
         ).select_from(origins).where(prov.id == snapshot_id), "snapshot_not_found")
         data["disclosure_review"] = snapshot_review(connection, snapshot_id, data["source_key"])

@@ -11,7 +11,7 @@ from ciw.china_schema import china_advisory_snapshots
 from ciw.config import engine
 from ciw.disclosure import attach_review_times, disclosure_by_cve
 from ciw.intel_api import Cursor, Limit, PageNumber, Search, catalog_page, expensive, one, rows
-from ciw.intel_schema import data_sources, source_records, source_snapshots
+from ciw.intel_schema import disclosure_snapshot_reviews, data_sources, source_records, source_snapshots
 from ciw.reviewed_disclosures import reviewed_observations
 
 router = APIRouter(prefix="/api/v1/china", tags=["china-advisories"], dependencies=[Depends(expensive)])
@@ -36,7 +36,11 @@ current_query = advisory_query.where(snap.id == record.current_snapshot_id, reco
 def include_evidence(connection, entries, *, international):
     ids = {item["cve_id"] for item in entries if item["cve_id"]} if international else set()
     by_cve = disclosure_by_cve(connection, ids)
+    checked = set(connection.scalars(select(disclosure_snapshot_reviews.c.snapshot_id).where(
+        disclosure_snapshot_reviews.c.snapshot_id.in_([item["snapshot_id"] for item in entries])
+    ))) if entries else set()
     for entry in entries:
+        entry["disclosure_check"] = {"total": 1, "reviewed": int(entry["snapshot_id"] in checked), "references_checked": 0}
         own = bulletin_evidence(entry.pop("disclosures"), entry["source_key"], entry["canonical_url"], entry["snapshot_id"])
         entry["disclosure_evidence"] = [*own, *by_cve.get(entry["cve_id"], [])]
     attach_review_times(connection, entries)

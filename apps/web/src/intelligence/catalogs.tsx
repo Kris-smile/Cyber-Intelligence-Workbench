@@ -66,19 +66,19 @@ export function VulnerabilitiesView() {
 export function VulnerabilityTable({ rows, emptyText }: { rows: Vulnerability[]; emptyText: string }) {
   return rows.length ? (
     <div className="ciw-table-wrap">
-      <table className="ciw-table ciw-cve-table">
+      <table className="ciw-table ciw-cve-table ciw-mobile-table">
         <thead><tr><th scope="col">CVE</th><th scope="col">严重性</th>
           <th scope="col">优先级</th><th scope="col">PoC/EXP</th><th scope="col">CISA KEV</th><th scope="col">最近变更</th></tr></thead>
         <tbody>
           {rows.map((item) => (
             <tr key={item.cve_id}>
-              <td><a className="ciw-id" href={`#/vulnerabilities/${encodeURIComponent(item.cve_id)}`}>{item.cve_id}</a>
+              <td data-label="CVE"><a className="ciw-id" href={`#/vulnerabilities/${encodeURIComponent(item.cve_id)}`}>{item.cve_id}</a>
                 {item.title && <span className="ciw-cell-description">{item.title}</span>}</td>
-              <td><Badge value={item.severity} /></td>
-              <td><Badge value={item.priority} /></td>
-              <td><DisclosureCell items={item.disclosure_evidence} /></td>
-              <td><Badge value={item.kev_status} /></td>
-              <td><time dateTime={item.effective_at ?? undefined}>{time(item.effective_at)}</time></td>
+              <td data-label="严重性"><Badge value={item.severity} /></td>
+              <td data-label="优先级"><Badge value={item.priority} /></td>
+              <td data-label="PoC/EXP"><DisclosureCell items={item.disclosure_evidence} check={item.disclosure_check} /></td>
+              <td data-label="CISA KEV"><Badge value={item.kev_status} /></td>
+              <td data-label="最近变更"><time dateTime={item.effective_at ?? undefined}>{time(item.effective_at)}</time></td>
             </tr>
           ))}
         </tbody>

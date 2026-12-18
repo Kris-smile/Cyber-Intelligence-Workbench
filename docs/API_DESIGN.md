@@ -61,7 +61,7 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 
 中国公告的 `upstream_updated_at` 延用导入时的版本排序时间。若来源仅有发布日期，导入器以该日期的 UTC 零点表示。页面按“来源版本时间”展示。
 
-`/source-snapshots/{id}` 的 `disclosure_review` 包含字符串型 `parser_version`、`checked_at` 和该快照的 `observations[]`，每项仅含类型、状态和位置。空数组表示已检查且该快照没有披露声明，null 表示尚无核查记录。支持来源为 CVE Program、CNVD、CNNVD。中国公告的历史只展示当次快照的原生证据。
+`/source-snapshots/{id}` 的 `disclosure_review` 包含字符串型 `parser_version`、`checked_at` 和该快照的 `observations[]`，每项包括类型、状态、位置，以及有依据时的引用平台 `reference_platforms`。空数组表示已检查且该快照没有披露声明，null 表示尚无核查记录。支持来源为 CVE Program、NVD、GitHub Advisory、OSV、CNVD、CNNVD。漏洞列表与详情的 `disclosure_check` 提供适用公告数、已核查数、已检查引用栏目数；中国版按该公告快照统计。中国公告的历史只展示当次快照的原生证据。
 
 `/disclosure-reviews/coverage` 的 `data[]` 每个适用来源一行，含 `source_key`、`reviewed_snapshots`、`total_snapshots`、`last_reviewed_at`、`parser_version`。总数包括本地已保存的历史快照。分子统计已达到当前核查规则版本的快照。空来源的两个计数为零，最近核查时间为 null。
 

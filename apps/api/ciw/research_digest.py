@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import Date, and_, case, func, literal, or_, select, true, union_all
+from sqlalchemy import Date, and_, case, cast, func, literal, or_, select, true, union_all
 
 from ciw.ai_schema import ai_reviews, ai_runs
 from ciw.schema import audit_events
@@ -44,7 +44,7 @@ def event_query(start, end):
     upstream = case((source.key != "cisa_kev", snap.upstream_updated_at)).label("upstream_updated_at")
     bulletin_day = case((china.cve_id.is_(None), china.published_at))
 
-    def event(identifier, when, kind, native_date=literal(None, type_=Date)):
+    def event(identifier, when, kind, native_date=cast(None, Date)):
         return select(identifier.label("identifier"), when.label("observed_at"), kind.label("kind"),
                       source.key.label("source_key"), record.external_key.label("external_key"),
                       snap.id.label("snapshot_id"), upstream, native_date.label("native_published"))
@@ -78,23 +78,26 @@ def disclosure_changes(conn, identifiers, start, end):
         audit_events.c.object_id == prior.c.id, audit_events.c.safe_details["stale"].as_boolean().is_(False)).exists()
     earlier = select(prior.c.id).where(
         prior.c.record_id == snap.record_id, prior.c.id != snap.id, prior.c.fetched_at <= snap.fetched_at,
-        or_(source.key.in_(("cve_program", "nvd")), prior_accepted),
+        or_(source.key.in_(("cve_program", "nvd", "github_advisory", "osv")), prior_accepted),
         or_(prior.c.upstream_updated_at.is_(None), prior.c.upstream_updated_at <= snap.upstream_updated_at),
     ).order_by(prior.c.upstream_updated_at.desc().nulls_last(), prior.c.fetched_at.desc(), prior.c.id).limit(1)
-    pairs = conn.execute(select(chinese_id, snap.id, earlier.correlate(source_snapshots, data_sources).scalar_subquery())
-        .select_from(official.outerjoin(china_advisory_snapshots, china.snapshot_id == snap.id))
-        .where(record.active, snap.fetched_at >= start, snap.fetched_at < end, chinese_id.in_(identifiers),
-               or_(source.key.in_(("cve_program", "nvd")), china.snapshot_id.is_not(None)))).all()
+    # A GHSA or OSV advisory can describe multiple CVEs under its own native key.
+    # Reuse the event association rather than inferring the CVE from that key.
+    events = event_query(start, end)
+    pairs = conn.execute(select(events.c.identifier, snap.id,
+        earlier.correlate(source_snapshots, data_sources).scalar_subquery()).distinct()
+        .select_from(official.join(events, events.c.snapshot_id == snap.id))
+        .where(snap.fetched_at >= start, snap.fetched_at < end, events.c.identifier.in_(identifiers),
+               source.key.in_(("cve_program", "nvd", "github_advisory", "osv", "cnvd", "cnnvd")))).all()
     snapshot_ids = {sid for _, current, previous in pairs for sid in (current, previous) if sid}
     if not snapshot_ids:
         return set()
     states = {sid: set() for sid in snapshot_ids}
     for sid, values in conn.execute(select(china.snapshot_id, china.disclosures).where(china.snapshot_id.in_(snapshot_ids))):
-        states[sid].update((value["kind"], value["status"]) for value in values)
-    for sid, kind, status in conn.execute(select(claim.snapshot_id, claim.value["kind"].astext,
-            claim.value["status"].astext).where(claim.snapshot_id.in_(snapshot_ids),
+        states[sid].update((value["kind"], value["status"], tuple(value.get("reference_platforms", []))) for value in values)
+    for sid, value in conn.execute(select(claim.snapshot_id, claim.value).where(claim.snapshot_id.in_(snapshot_ids),
             claim.field == "public_disclosure_link", claim.action != "retract")):
-        states[sid].add((kind, status))
+        states[sid].add((value["kind"], value["status"], tuple(value.get("reference_platforms", []))))
     return {identifier for identifier, current, previous in pairs if states[current] != states.get(previous, set())}
 
 

@@ -14,14 +14,15 @@ from ciw.intel_schema import (
 
 
 REVIEW_VERSION = 1
-REVIEW_SOURCES = ("cve_program", "cnvd", "cnnvd")
+BULLETIN_SOURCES = ("cnvd", "cnnvd")
+REVIEW_SOURCES = ("cve_program", "nvd", "github_advisory", "osv", *BULLETIN_SOURCES)
 MAX_BATCH_SIZE = 1000
 
 
 def _write_reviews(connection, snapshot_ids, source_key):
     if source_key not in REVIEW_SOURCES or not snapshot_ids:
         return 0
-    if source_key == "cve_program":
+    if source_key not in BULLETIN_SOURCES:
         claims = intelligence_claims.c
         # Only count the link claim. Its paired artifact claim records the same observation.
         evidence_count = select(func.count()).where(

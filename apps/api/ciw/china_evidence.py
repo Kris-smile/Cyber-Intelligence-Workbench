@@ -10,7 +10,8 @@ def bulletin_observations(items):
     locations = {None: "imported_observation", "bulletin_summary": "bulletin_summary",
                  "bulletin_body": "bulletin_body"}
     return [{"kind": item["kind"], "status": item["status"],
-             "evidence_location": locations.get(item.get("evidence_location"))}
+             "evidence_location": locations.get(item.get("evidence_location")),
+             **({"reference_platforms": item["reference_platforms"]} if item.get("reference_platforms") else {})}
             for item in items]
 
 

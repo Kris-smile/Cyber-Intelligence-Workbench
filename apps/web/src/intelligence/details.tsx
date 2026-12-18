@@ -2,7 +2,7 @@ import { useState } from "react";
 import { request } from "../api";
 import type { Session } from "../api";
 
-import { DisclosureDetails, ReviewLink, locationLabel, observationLabel, upstreamTimeLabel } from "./editions";
+import { DisclosureDetails, PlatformReferences, ReviewLink, locationLabel, observationLabel, upstreamTimeLabel } from "./editions";
 import { DisclosureSubmission } from "./disclosure-suggestion";
 import { Button } from "../components/button";
 import { ArtifactTable, VulnerabilityTable, componentName } from "./catalogs";
@@ -41,7 +41,7 @@ export function VulnerabilityView({ id }: { id: string }) {
               <a className="ciw-text-link" download href={`/api/v1${path}/inventory-rule`}>下载资产清单核查规则（JSON）</a>
             </div>
           </Section>
-          <DisclosureDetails items={data.disclosure_evidence} />
+          <DisclosureDetails items={data.disclosure_evidence} check={data.disclosure_check} />
           <Section title="受影响组件">
             {data.ranges.length ? (
               <div className="ciw-table-wrap"><table className="ciw-table">
@@ -269,14 +269,15 @@ export function SnapshotView({ id, session }: { id: string; session: Session }) 
 
 function SnapshotReview({ snapshot }: { snapshot: Snapshot }) {
   const review = snapshot.disclosure_review;
-  if (!review && !["cve_program", "cnvd", "cnnvd"].includes(snapshot.source_key)) return null;
+  if (!review && !["cve_program", "cnvd", "cnnvd", "nvd", "github_advisory", "osv"].includes(snapshot.source_key)) return null;
   return <Section title="快照披露核查">
     {review ? <>
-      <Definition values={[["本地核查时间", time(review.checked_at)], ["解析器版本", review.parser_version]]} />
+      <Definition values={[["本地核查时间", time(review.checked_at)], ["解析器版本", review.parser_version],
+        ["核查范围", snapshot.reference_reviewed ? "已检查公告引用栏目" : "已存披露声明"]]} />
       {review.observations.length ? <div className="ciw-table-wrap"><table className="ciw-table">
         <thead><tr><th scope="col">公告声明</th><th scope="col">证据位置</th></tr></thead>
         <tbody>{review.observations.map((item, index) => <tr key={index}>
-          <td>{observationLabel(item)}</td><td>{locationLabel(item.evidence_location)}</td>
+          <td>{observationLabel(item)}</td><td>{locationLabel(item.evidence_location)}<PlatformReferences platforms={item.reference_platforms} /></td>
         </tr>)}</tbody>
       </table></div> : <Empty>已核查，此快照无披露声明。</Empty>}
     </> : <Empty>此快照尚未进行本地核查。</Empty>}

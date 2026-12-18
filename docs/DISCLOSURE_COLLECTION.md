@@ -17,7 +17,7 @@
 
 ## 历史回填与覆盖
 
-从项目根目录执行。默认每批 100 个快照，上限 1000 个，每批独立提交。可以用 `--source` 选择 `cve_program`、`cnvd` 或 `cnnvd`，用 `--max-batches` 限制单次工作量。中断后再次执行即可从剩余项继续。
+从项目根目录执行。默认每批 100 个快照，上限 1000 个，每批独立提交。可以用 `--source` 选择 `cve_program`、`nvd`、`github_advisory`、`osv`、`cnvd` 或 `cnnvd`，用 `--max-batches` 限制单次工作量。中断后再次执行即可从剩余项继续。
 
 ```bash
 docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python -m ciw.disclosure_review --batch-size 100 --max-batches 5
@@ -37,3 +37,9 @@ docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python 
 分析员对照完整摘录与引文后采纳。两个目录将该次判断标为“人工确认”，保留审核人、时间与运行链接。后续改判以最新决定生效。换版后旧判断仍附在旧快照上。规则核查覆盖只统计原有规则核查行，人工采纳不改变该计数。
 
 首轮采用本机真实模型对五份官方公告摘录进行测量。逐条结果、参考标签来源、费用口径及独立盲标和审核计时入口见[评估报告](DISCLOSURE_EVALUATION.md)。
+
+### 公告引用平台与核查范围
+
+NVD、CVE Program、GitHub Advisory 和 OSV 在采集公告时同时检查披露元数据。CNVD/CNNVD 导入时检查经复核的公告披露字段。若公告明确指出平台，可在对应披露项的 `reference_platforms` 中登记 `github`、`exploit_db`。KEV 和 EPSS 分别反映在野利用与预测概率，不能证明材料公开。带 proof-of-concept 标签的引用归入 PoC，公告引用的 Exploit-DB 条目归入 EXP，只有通用 Exploit 标签时类型保留未知。三者均为“来源提及”，并保存可识别的平台名称及报告它的公告。普通 GitHub 代码、补丁和讨论链接不建立材料声明。
+
+工作台对当前有效快照分别统计可核查公告数、已检查保存字段数、采集时已检查引用字段数。旧快照保持原样；本地回填依据已存元数据，原先未保存的平台保持未知。每条声明可回到对应公告与快照。来源更新或撤回时，当前视图跟随最新有效快照，历史可在快照页复核。

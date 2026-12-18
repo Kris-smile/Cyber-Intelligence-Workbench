@@ -71,6 +71,8 @@ class AdvisoryRecord:
     upstream_sha256: str | None = None
     disclosure_locator: str | None = None
     epss: EpssObservation | None = None
+    reference_statements: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    reference_reviewed: bool = False
 
 
 @dataclass(frozen=True)
@@ -340,12 +342,43 @@ def _score(score, version, vector, locator):
     return CvssObservation(float(score), version, vector, locator)
 
 
-def _disclosure(references):
+def disclosure_references(references):
+    """Read citation metadata only. Return the reported signal and cited platforms."""
+    by_kind: dict[str, set[str]] = {}
     for reference in references:
-        tags = reference.get("tags") if isinstance(reference, dict) else None
-        if isinstance(tags, list) and any(isinstance(tag, str) and tag.lower() == "exploit" for tag in tags):
-            return "reported"
-    return None
+        if isinstance(reference, dict):
+            url = reference.get("url")
+            tags = reference.get("tags")
+            labels = {tag.lower() for tag in tags if isinstance(tag, str)} if isinstance(tags, list) else set()
+            kind = "poc" if "proof-of-concept" in labels else "unknown"
+            tagged = kind == "poc" or "exploit" in labels
+        else:
+            url, tagged, kind = reference, False, "unknown"
+        platform = None
+        if isinstance(url, str) and len(url) <= 4096:
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme in {"http", "https"} and parsed.netloc.lower() in {"exploit-db.com", "www.exploit-db.com"}:
+                    if re.fullmatch(r"/exploits/[0-9]+/?", parsed.path):
+                        platform = "exploit_db"
+                        kind = "exp"
+                elif tagged and parsed.scheme == "https" and parsed.netloc.lower() == "github.com":
+                    platform = "github"
+            except ValueError:
+                pass
+        if tagged or platform:
+            platforms = by_kind.setdefault(kind, set())
+            if platform:
+                platforms.add(platform)
+    return tuple((kind, tuple(sorted(platforms))) for kind, platforms in sorted(by_kind.items()))
+
+
+def reference_metadata(statements, locator):
+    fields = {"reference_reviewed": True}
+    if statements:
+        fields.update(disclosure_status="reported", disclosure_locator=locator,
+                      reference_statements=[{"kind": kind, "platforms": platforms} for kind, platforms in statements])
+    return fields
 
 
 def _coordinate(ecosystem, package):
@@ -440,20 +473,20 @@ def _cve_record(body, cve_id, listed_at):
                 if score:
                     scores.append(score)
     ranges = _cna_ranges(cna)
-    disclosure = _disclosure(_array(cna.get("references", [])))
+    statements = disclosure_references(_array(cna.get("references", [])))
+    disclosure = "reported" if statements else None
     title = _plain(cna.get("title"), 300)
     fields = {"meta": safe_meta, "title": title, "description": description,
               "cvss": [vars(score) for score in scores], "ranges": [vars(item) for item in ranges],
               "disclosure_status": disclosure}
     disclosure_locator = "/containers/cna/references" if disclosure else None
-    if disclosure_locator:
-        fields["disclosure_locator"] = disclosure_locator
+    fields.update(reference_metadata(statements, "/containers/cna/references"))
     return AdvisoryRecord(
         cve_id, f"https://www.cve.org/CVERecord?id={cve_id}", _iso(updated), updated,
         **_snapshot(body, fields),
         cve_ids=(cve_id,), title=title, description=description, lifecycle_status=status,
         published_at=published_at, cvss=tuple(scores), ranges=ranges, disclosure_status=disclosure,
-        disclosure_locator=disclosure_locator,
+        disclosure_locator=disclosure_locator, reference_statements=statements, reference_reviewed=True,
     )
 
 
@@ -665,16 +698,20 @@ def _ghsa_record(body):
     title = _plain(body.get("summary"), 300)
     scores = _ghsa_scores(body)
     ranges = _ghsa_ranges(body)
+    statements = disclosure_references(_array(body.get("references", [])))
+    disclosure = "reported" if statements else None
     return AdvisoryRecord(
         ghsa_id, f"https://github.com/advisories/{ghsa_id}", _iso(updated), updated,
         **_snapshot(body, {
             "ghsa_id": ghsa_id, "cve_ids": cve_ids, "title": title,
+            **reference_metadata(statements, "/references"),
             "updated_at": _iso(updated), "published_at": _iso(published) if published else None,
             "withdrawn_at": _iso(withdrawn) if withdrawn else None,
             "cvss": [vars(score) for score in scores], "ranges": [vars(item) for item in ranges],
         }),
         cve_ids=cve_ids, title=title, published_at=published,
-        cvss=scores, ranges=ranges, withdrawn=withdrawn is not None,
+        cvss=scores, ranges=ranges, withdrawn=withdrawn is not None, disclosure_status=disclosure,
+        disclosure_locator="/references" if disclosure else None, reference_statements=statements, reference_reviewed=True,
     )
 
 
@@ -738,19 +775,20 @@ def _nvd_record(entry):
             if score:
                 scores.append(NvdCvssObservation(**vars(score), source=_plain(metric.get("source"), 256),
                                                 type=_plain(metric.get("type"), 32)))
-    disclosure = _disclosure(_array(body.get("references", [])))
+    statements = disclosure_references(_array(body.get("references", [])))
+    disclosure = "reported" if statements else None
     fields = {
         "id": cve_id, "description": description, "published_at": _iso(published),
         "lastModified": _iso(updated), "vulnStatus": _plain(body.get("vulnStatus"), 64),
         "cvss": [vars(score) for score in scores],
     }
-    if disclosure:
-        fields.update(disclosure_status=disclosure, disclosure_locator="/references")
+    fields.update(reference_metadata(statements, "/references"))
     return AdvisoryRecord(
         cve_id, f"https://nvd.nist.gov/vuln/detail/{cve_id}", _iso(updated), updated,
         **_snapshot(body, fields), cve_ids=(cve_id,), description=description, published_at=published,
         cvss=tuple(scores), withdrawn=body.get("vulnStatus") == "Rejected",
         disclosure_status=disclosure, disclosure_locator="/references" if disclosure else None,
+        reference_statements=statements, reference_reviewed=True,
     )
 
 

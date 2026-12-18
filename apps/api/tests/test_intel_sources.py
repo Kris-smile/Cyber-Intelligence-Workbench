@@ -313,3 +313,40 @@ def test_nvd_reference_tag_is_attributed_only_to_advisory():
     item = sources._nvd_record(source)
     assert item.disclosure_status == "reported" and item.disclosure_locator == "/references"
     assert b"example.invalid" not in item.raw_body
+
+
+def test_referenced_platforms_require_specific_advisory_evidence():
+    refs = [
+        {"tags": ["Exploit"], "url": "https://github.com/example/fixture-only"},
+        {"tags": ["exploit"], "url": "https://github.com/example/fixture-only"},
+        "https://www.exploit-db.com/exploits/00000",
+    ]
+    statements = sources.disclosure_references(refs)
+    assert statements == (("exp", ("exploit_db",)), ("unknown", ("github",)))
+    assert sources.disclosure_references([
+        "https://github.com/example/fixture-only", {"url": "https://exploit-db.com.invalid/exploits/00000"},
+        {"url": "https://github.com@invalid.example/fixture"}, "https://[invalid",
+        "https://www.exploit-db.com/", {"type": "EVIDENCE", "url": "https://example.invalid"},
+    ]) == ()
+    row = sources._ghsa_record(_ghsa(references=refs))
+    assert row.reference_reviewed and row.reference_statements == statements
+    assert row.canonical_url.startswith("https://github.com/advisories/")
+    assert b"fixture-only" not in row.raw_body and b"/exploits/" not in row.raw_body
+    assert sources.disclosure_references(refs[-1:]) == (("exp", ("exploit_db",)),)
+    poc = {"url": "https://github.com/example/fixture-only", "tags": ["proof-of-concept"]}
+    assert sources.disclosure_references([poc]) == (("poc", ("github",)),)
+
+
+def test_citation_types_survive_normalization_for_every_associated_cve():
+    from ciw.intel_store import convert_advisory_batch
+    advisory = sources._ghsa_record(_ghsa(references=[
+        {"tags": ["proof-of-concept"], "url": "https://github.com/example/fixture-only"},
+        "https://www.exploit-db.com/exploits/00000",
+    ]))
+    batch = convert_advisory_batch("github_advisory", sources.SourceBatch((advisory,), {}, True, {}))
+    record, = batch.records
+    claims = [claim for claim in record.claims if claim.field == "public_disclosure"]
+    assert record.reference_reviewed and len(claims) == len(advisory.cve_ids) * 2
+    assert {(c.value["kind"], tuple(c.value["reference_platforms"])) for c in claims} == {
+        ("poc", ("github",)), ("exp", ("exploit_db",))}
+    assert {c.value["status"] for c in claims} == {"reported"}

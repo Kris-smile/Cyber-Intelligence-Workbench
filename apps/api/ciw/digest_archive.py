@@ -13,7 +13,7 @@ from ciw.config import engine
 from ciw.intel_api import expensive
 from ciw.report_schema import workspace_settings
 from ciw.research_digest import digest
-from ciw.research_export import DISCLOSURE, literal, public_url, stamp
+from ciw.research_export import DISCLOSURE, PLATFORM_NAMES, literal, public_url, stamp
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(expensive)])
 EDITION_LIMIT = 15
@@ -54,7 +54,11 @@ def format_digest(brief):
             if kind == "unknown" and not observations:
                 continue
             states = sorted({DISCLOSURE.get(o["status"], "未知") + "（" + literal(o["source_key"]) + "）" for o in observations})
-            lines.append(f"- {label}：" + ("、".join(states) if states else "未知"))
+            platforms = sorted({PLATFORM_NAMES[p] for o in observations for p in o.get("reference_platforms", [])})
+            statement = "、".join(states) if states else "未知"
+            if platforms:
+                statement += " · 公告引用的平台：" + "、".join(platforms)
+            lines.append(f"- {label}：" + statement)
         for component in item["components"]:
             lines.append(f"- 组件 {literal(component['namespace'])} / {literal(component['name'])} · "
                          f"{literal(component['raw_range'])}" + ("（声明有分歧）" if component["status"] == "disputed" else ""))

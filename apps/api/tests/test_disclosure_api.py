@@ -71,6 +71,7 @@ def test_review_provenance_across_editions_and_immutable_snapshots(db, monkeypat
         coverage = client.get(f"{base}/disclosure-reviews/coverage").json()["data"]
         assert {row["source_key"]: (row["reviewed_snapshots"], row["total_snapshots"]) for row in coverage} == {
             "cve_program": (2, 2), "cnvd": (1, 1), "cnnvd": (0, 0),
+            "nvd": (0, 0), "github_advisory": (0, 0), "osv": (0, 0),
         }
 
 

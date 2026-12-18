@@ -21,6 +21,28 @@ export const sourceNames: Record<string, string> = {
 type SyncState = { id: string; job?: Pick<Job, "state" | "last_error_code" | "result_ref"> };
 type SyncMap = Record<string, SyncState>;
 
+const syncErrors: Record<string, string> = {
+  source_rate_limited: "上游限制了请求频率",
+  source_network_error: "网络连接失败",
+  source_http_error: "上游服务返回错误",
+  source_response_too_large: "上游响应超过大小限制",
+  source_address_blocked: "上游地址不符合来源配置",
+  source_url_blocked: "上游链接不符合来源配置",
+  source_unsupported_encoding: "上游返回了不支持的编码",
+  source_commit_history_gap: "增量更新缺少中间版本",
+  source_catalog_regressed: "上游目录版本回退",
+  source_incomplete_catalog: "上游返回的目录不完整",
+  source_incomplete_delta: "上游增量记录不完整",
+  source_invalid_cursor: "同步断点无效",
+  source_invalid_pagination: "上游分页信息无效",
+  source_invalid_json: "上游返回的 JSON 格式无效",
+  source_invalid_schema: "上游数据结构无法识别",
+  source_record_missing: "上游缺少预期的公告",
+  source_record_mismatch: "上游公告与请求编号不符",
+  source_invalid_inventory: "待核对的漏洞清单格式无效",
+  source_not_registered: "来源尚未登记",
+};
+
 function coverageText(source: Source) {
   const coverage = source.coverage;
   switch (coverage?.mode) {
@@ -58,7 +80,7 @@ export function SourcesView({ session }: { session: Session }) {
     <Section title="上游同步">
       <DataView state={sources} onRetry={() => setRefresh((previous) => previous + 1)}>
         {({ data }) => data.length ? (
-          <div className="ciw-table-wrap"><table className="ciw-table">
+          <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
             <thead><tr><th scope="col">来源</th><th scope="col">状态</th><th scope="col">覆盖范围</th><th scope="col">上次成功更新</th>
               <th scope="col">下次计划同步</th><th scope="col">同步</th></tr></thead>
             <tbody>{data.map((source) => (
@@ -70,14 +92,16 @@ export function SourcesView({ session }: { session: Session }) {
     </Section>
     <Section title="本地披露核查覆盖">
       <DataView state={reviews} onRetry={() => setRefresh((previous) => previous + 1)}>
-        {({ data }) => data.length ? <div className="ciw-table-wrap"><table className="ciw-table">
+        {({ data }) => data.length ? <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
           <thead><tr><th scope="col">来源</th><th scope="col">已核查 / 总快照</th>
             <th scope="col">最近本地核查</th><th scope="col">解析器版本</th></tr></thead>
           <tbody>{data.map((row) => <tr key={row.source_key}>
-            <td>{sourceNames[row.source_key] ?? row.source_key}</td>
-            <td>{row.reviewed_snapshots.toLocaleString("zh-CN")} / {row.total_snapshots.toLocaleString("zh-CN")}</td>
-            <td>{row.last_reviewed_at ? time(row.last_reviewed_at) : "尚无核查记录"}</td>
-            <td>{row.parser_version}</td>
+            <td data-label="来源">{sourceNames[row.source_key] ?? row.source_key}</td>
+            <td data-label="已核查 / 总快照">{row.total_snapshots ? <>{row.reviewed_snapshots.toLocaleString("zh-CN")} / {row.total_snapshots.toLocaleString("zh-CN")}
+              <span className="ciw-cell-description">待核查 {Math.max(0, row.total_snapshots - row.reviewed_snapshots).toLocaleString("zh-CN")} 份</span>
+            </> : "尚无公告快照"}</td>
+            <td data-label="最近本地核查">{row.last_reviewed_at ? time(row.last_reviewed_at) : "尚无核查记录"}</td>
+            <td data-label="解析器版本">{row.parser_version}</td>
           </tr>)}</tbody>
         </table></div> : <Empty>暂无适用披露核查的来源。</Empty>}
       </DataView>
@@ -156,12 +180,12 @@ function SourceRow({ session, source, sync, track }: {
 
   return (
     <tr>
-      <td><strong>{sourceNames[source.key] ?? source.key}</strong><span className="ciw-cell-description">{source.key}</span></td>
-      <td>{source.coverage?.mode === "manual" ? "手动导入" : source.enabled ? "已启用" : "已停用"}</td>
-      <td>{coverageText(source)}</td>
-      <td>{time(source.last_success_at)}</td>
-      <td>{time(source.next_due_at)}</td>
-      <td>
+      <td data-label="来源"><strong>{sourceNames[source.key] ?? source.key}</strong><span className="ciw-cell-description">{source.key}</span></td>
+      <td data-label="状态">{source.coverage?.mode === "manual" ? "手动导入" : source.enabled ? "已启用" : "已停用"}</td>
+      <td data-label="覆盖范围">{coverageText(source)}</td>
+      <td data-label="上次成功更新">{time(source.last_success_at)}</td>
+      <td data-label="下次计划同步">{time(source.next_due_at)}</td>
+      <td data-label="同步">
         {isAdmin && source.enabled && source.coverage?.mode !== "manual" && source.key !== "analyst_metadata" && (
           <Button type="button" className="ciw-primary" disabled={submitting || pending} onClick={() => void syncNow()}>
             {submitting ? "正在提交…" : reported?.job?.result_ref?.complete === false ? "继续同步" : "立即同步"}
@@ -170,7 +194,9 @@ function SourceRow({ session, source, sync, track }: {
         {id && <div className="ciw-job" role="status">
           <Badge value={state ?? "queued"} />
           {reported?.job?.result_ref?.complete === false && <span>当前范围尚未读完</span>}
-          {reported?.job?.last_error_code && <code>{reported.job.last_error_code}</code>}
+          {reported?.job?.last_error_code && <span>
+            {syncErrors[reported.job.last_error_code] ?? "同步发生错误"}<code className="ciw-cell-description">{reported.job.last_error_code}</code>
+          </span>}
         </div>}
         {error !== undefined && <ErrorNotice error={error} />}
         {pollingError !== undefined && <ErrorNotice error={pollingError} onRetry={() => {

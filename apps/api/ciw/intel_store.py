@@ -53,6 +53,7 @@ class SourceRecord:
     upstream_updated_at: datetime | None = None
     upstream_version_key: str | None = None
     upstream_sha256: str | None = None
+    reference_reviewed: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,7 @@ def save_record(connection, source_id, record, now):
                 compressed_body=gzip.compress(record.body, mtime=0), upstream_updated_at=upstream,
                 fetched_at=now, response_meta={
                     "canonical_url": record.canonical_url, "upstream_sha256": record.upstream_sha256,
+                    **({"reference_reviewed": True} if record.reference_reviewed else {}),
                 },
             ).returning(source_snapshots)).mappings().one()
             new_snapshot = True
@@ -225,6 +227,8 @@ def save_disclosure(connection, record, snapshot_id, claim, vulnerability_id, no
     if kind not in {"poc", "exp", "unknown"} or status not in {"reported", "public", "withdrawn", "unknown"}:
         raise ValueError("invalid disclosure status")
     value = {"identity_key": identity_key, "kind": kind, "status": status}
+    if source_value.get("reference_platforms"):
+        value["reference_platforms"] = sorted(set(source_value["reference_platforms"]) & {"github", "exploit_db"})
     artifact = upsert_row(
         connection, public_artifacts, {"identity_key": identity_key},
         {"kind": kind, "first_seen_at": now, "last_seen_at": now},
@@ -529,13 +533,17 @@ def convert_advisory_batch(source_key, batch):
                 }, f"/ranges/{index}",
             ) for index, item_range in enumerate(item.ranges))
             if item.disclosure_status:
-                claims.append(Claim(cve_id, "public_disclosure", {
-                    "identity_key": f"{source_key}:{item.external_key}:disclosure",
-                    "kind": "unknown", "status": item.disclosure_status,
-                }, item.disclosure_locator or "/disclosure_status"))
+                identity = item.external_key if SAFE_ID.fullmatch(item.external_key) else digest(item.external_key)
+                for kind, platforms in item.reference_statements or (("unknown", ()),):
+                    key = f"{source_key}:{identity}:disclosure"
+                    claims.append(Claim(cve_id, "public_disclosure", {
+                        "identity_key": key if kind == "unknown" else f"{key}:{kind}",
+                        "kind": kind, "status": item.disclosure_status,
+                        **({"reference_platforms": list(platforms)} if platforms else {}),
+                    }, item.disclosure_locator or "/disclosure_status"))
         records.append(SourceRecord(
             item.external_key, item.canonical_url, item.raw_body, tuple(claims),
-            None if is_kev else item.upstream_updated_at, item.upstream_version_key, item.upstream_sha256,
+            None if is_kev else item.upstream_updated_at, item.upstream_version_key, item.upstream_sha256, item.reference_reviewed,
         ))
     if source_key == "cisa_kev" and batch.complete:
         coverage = {**batch.coverage, "members": sorted(item.external_key for item in batch.records)}
@@ -589,8 +597,7 @@ def ingest_batch(connection, source_key, batch: SourceBatch | AdvisoryBatch, *, 
     for record in records:
         snapshot_id, previous_id, stale, changed_snapshot = save_record(connection, source["id"], record, now)
         if not changed_snapshot:
-            if source_key == "cve_program":
-                review_snapshot(connection, snapshot_id, source_key)
+            review_snapshot(connection, snapshot_id, source_key)
             observed.update(claim.cve_id.upper() for claim in record.claims)
             continue
         if not stale and previous_id and previous_id != snapshot_id:
@@ -622,8 +629,7 @@ def ingest_batch(connection, source_key, batch: SourceBatch | AdvisoryBatch, *, 
                 artifacts.add(save_disclosure(connection, record, snapshot_id, claim, vulnerability_id, now))
             else:
                 save_claim(connection, record, snapshot_id, claim, {"vulnerability_id": vulnerability_id})
-        if source_key == "cve_program":
-            review_snapshot(connection, snapshot_id, source_key)
+        review_snapshot(connection, snapshot_id, source_key)
     if observed:
         connection.execute(update(vulnerabilities).where(vulnerabilities.c.cve_id.in_(observed)).values(
             last_seen_at=func.greatest(vulnerabilities.c.last_seen_at, now),

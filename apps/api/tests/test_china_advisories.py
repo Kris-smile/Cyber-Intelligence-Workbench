@@ -158,3 +158,12 @@ def test_import_history_projection_search_and_source_evidence(db, monkeypatch):
     assert empty["data"] == []
     assert client.get(url, params={"page": 1, "cursor": first_page["next_cursor"]}).status_code == 400
     assert client.get(url, params={"page": 0}).status_code == 422
+
+
+def test_native_platforms_survive_export_and_empty_defaults_stay_compatible():
+    from ciw.china_import import Disclosure
+    from ciw.china_evidence import bulletin_observations
+    value = Disclosure(kind="poc", status="reported", reference_platforms=["github", "exploit_db"])
+    row, = bulletin_observations([value.model_dump(mode="json")])
+    assert row["reference_platforms"] == ["exploit_db", "github"]
+    assert "reference_platforms" not in Disclosure(kind="unknown", status="reported").model_dump()

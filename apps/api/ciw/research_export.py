@@ -24,6 +24,7 @@ from ciw.research_schema import research_results, research_tasks
 router = APIRouter()
 DISPLAY_LIMIT = 100
 DISCLOSURE = {"public": "已公开", "reported": "来源提及", "withdrawn": "已撤回", "unknown": "未知"}
+PLATFORM_NAMES = {"github": "GitHub", "exploit_db": "Exploit-DB"}
 METHOD = {"inventory": "资产清单核查", "patch": "补丁核查", "configuration": "配置核查"}
 OUTCOME = {"confirmed": "已确认", "failed": "未通过", "inconclusive": "证据不足"}
 FIELDS = {"title": "标题", "description": "摘要", "lifecycle_status": "生命周期", "published_at": "发布日期",
@@ -134,6 +135,8 @@ def disclosure_lines(conn, evidence, cve_id):
             source = f"[{name}](<{url}>)" if url else name
             lines.append(f"- {label}：{DISCLOSURE[x['status']]} · {source} · "
                          f"{'人工审核' if x.get('attribution') == 'analyst_review' else '公告声明'} · 快照 `{x['snapshot_id']}`")
+            if x.get("reference_platforms"):
+                lines.append("  - 公告引用的平台：" + "、".join(PLATFORM_NAMES[p] for p in x["reference_platforms"]))
             lines.append(f"  - 证据位置 {literal(x.get('evidence_location'))} · 上游修订 {stamp(x.get('upstream_updated_at'))}"
                          f" · 本地采集 {stamp(x.get('fetched_at'))} · 最近核查 {stamp(x.get('checked_at'))}")
         if len(items) > DISPLAY_LIMIT:

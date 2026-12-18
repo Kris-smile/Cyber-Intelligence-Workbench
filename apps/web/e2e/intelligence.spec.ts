@@ -64,7 +64,8 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
   await page.getByRole("link", { name: "查看数据来源" }).click();
   await expect(page.getByRole("heading", { name: "本地披露核查覆盖" })).toBeVisible();
   const coverage = page.getByRole("row").filter({ hasText: "fixture-v1" });
-  await expect(coverage.getByRole("cell", { name: "4 / 7" })).toBeVisible();
+  await expect(coverage).toContainText("4 / 7");
+  await expect(coverage).toContainText("待核查 3 份");
   await page.getByRole("button", { name: "立即同步" }).click();
   await expect(page.getByRole("status")).toContainText("同步完成");
 

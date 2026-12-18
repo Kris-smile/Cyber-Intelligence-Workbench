@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from ciw.intel_sources import (
     AdvisoryRecord, RangeObservation, SourceBatch, SourceError, _array, _coordinate,
-    _CVE_ID, _fetch_bytes, _iso, _mapping, _optional_time, _plain, _snapshot, _time,
+    _CVE_ID, _fetch_bytes, _iso, _mapping, _optional_time, _plain, _snapshot, _time, disclosure_references, reference_metadata,
 )
 
 BUCKET = "https://osv-vulnerabilities.storage.googleapis.com"
@@ -108,12 +108,16 @@ def advisory(raw, identifier):
         for j, version in enumerate(_array(entry.get("versions", []))):
             if isinstance(version, str) and re.fullmatch(r"[\w.+-]{1,64}", version):
                 ranges.append(RangeObservation(ecosystem, coordinate, f"= {version}", f"/affected/{i}/versions/{j}"))
-    fields = {"id": identifier, "cve_ids": cves, "title": title, "modified": _iso(updated),
+    statements = disclosure_references(_array(body.get("references", [])))
+    disclosure = "reported" if statements else None
+    fields = {**reference_metadata(statements, "/references"), "id": identifier, "cve_ids": cves, "title": title, "modified": _iso(updated),
               "published_at": _iso(published) if published else None,
               "withdrawn_at": _iso(withdrawn) if withdrawn else None, "ranges": [vars(r) for r in ranges]}
     return AdvisoryRecord(identifier, f"https://osv.dev/vulnerability/{identifier}", _iso(updated), updated,
                           **_snapshot(body, fields), cve_ids=tuple(cves), title=title, published_at=published,
-                          withdrawn=withdrawn is not None, ranges=tuple(ranges))
+                          withdrawn=withdrawn is not None, ranges=tuple(ranges), disclosure_status=disclosure,
+                          disclosure_locator="/references" if disclosure else None, reference_reviewed=True,
+                          reference_statements=statements)
 
 
 def fetch_osv(cursor, *, heartbeat=None, transport=export_bytes):

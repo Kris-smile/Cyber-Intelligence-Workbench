@@ -2,12 +2,14 @@
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import func, select, union
 
 from ciw.china_evidence import bulletin_observations, china_disclosure_by_cve
 from ciw.china_schema import china_advisory_snapshots
 from ciw.reviewed_disclosures import reviewed_observations
+from ciw.disclosure_review import REVIEW_SOURCES
 from ciw.intel_schema import (
+    affected_ranges,
     data_sources, disclosure_snapshot_reviews, intelligence_claims, source_records, source_snapshots,
     vulnerabilities, vulnerability_artifacts,
 )
@@ -20,14 +22,17 @@ def advisory_url(key, record_key):
         return f"https://nvd.nist.gov/vuln/detail/{record_key}"
     if key == "github_advisory" and re.fullmatch(r"GHSA-[a-z0-9]{4}(?:-[a-z0-9]{4}){2}", record_key):
         return f"https://github.com/advisories/{record_key}"
+    if key == "osv" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,149}", record_key):
+        return f"https://osv.dev/vulnerability/{record_key}"
     return None
 
 
-def claim_observation(value, locator):
+def claim_observation(value, locator, source_key=None):
     location = {"/containers/cna/references": "cna_references",
-                "/references": "nvd_references", "/disclosure_status": "snapshot_field"}.get(locator)
+                "/references": "nvd_references" if source_key == "nvd" else "advisory_references", "/disclosure_status": "snapshot_field"}.get(locator)
     return {"kind": value.get("kind", "unknown"), "status": value["status"],
-            "evidence_location": location}
+            "evidence_location": location,
+            **({"reference_platforms": value["reference_platforms"]} if value.get("reference_platforms") else {})}
 
 
 def disclosure_by_cve(connection, cve_ids):
@@ -52,7 +57,7 @@ def disclosure_by_cve(connection, cve_ids):
     for cve, key, record_key, claim, locator, snapshot in connection.execute(query):
         url = advisory_url(key, record_key)
         if url and claim.get("status") in {"reported", "public", "withdrawn"}:
-            evidence[cve].append({**claim_observation(claim, locator),
+            evidence[cve].append({**claim_observation(claim, locator, key),
                                   "source_key": key, "source_url": url, "snapshot_id": snapshot})
     return evidence
 
@@ -81,13 +86,13 @@ def snapshot_review(connection, snapshot_id, source_key):
                                 .where(reviews.snapshot_id == snapshot_id)).one_or_none()
     if review is None:
         return None
-    if source_key == "cve_program":
+    if source_key not in ("cnvd", "cnnvd"):
         claims = intelligence_claims.c
         query = select(claims.value, claims.evidence_locator).where(
             claims.snapshot_id == snapshot_id, claims.field == "public_disclosure_link",
             claims.action != "retract",
         ).order_by(claims.claim_key)
-        observations = [claim_observation(value, locator) for value, locator in connection.execute(query)]
+        observations = [claim_observation(value, locator, source_key) for value, locator in connection.execute(query)]
     else:
         fields = china_advisory_snapshots.c
         observations = bulletin_observations(connection.execute(
@@ -95,6 +100,37 @@ def snapshot_review(connection, snapshot_id, source_key):
         ).scalar_one())
     return {"parser_version": str(review.review_version), "checked_at": review.reviewed_at,
             "observations": observations}
+
+
+def attach_catalog_checks(connection, entries):
+    """Count applicable current bulletins, even when they had no material statement."""
+    by_cve = {entry["cve_id"]: entry for entry in entries}
+    for entry in entries:
+        entry["disclosure_check"] = {"total": 0, "reviewed": 0, "references_checked": 0}
+    if not by_cve:
+        return
+    v, c = vulnerabilities.c, intelligence_claims.c
+    snapshots = source_snapshots.c
+    # A source may make only a range or a disclosure claim, with no direct CVE field.
+    def association(tables):
+        return select(v.cve_id, c.snapshot_id).select_from(tables).where(v.cve_id.in_(by_cve))
+
+    china = china_advisory_snapshots.c
+    related = union(
+        association(vulnerabilities.join(intelligence_claims, v.id == c.vulnerability_id)),
+        association(vulnerabilities.join(affected_ranges).join(intelligence_claims, affected_ranges.c.id == c.affected_range_id)),
+        association(vulnerabilities.join(vulnerability_artifacts).join(intelligence_claims,
+                    vulnerability_artifacts.c.id == c.vulnerability_artifact_id)),
+        select(china.cve_id, china.snapshot_id).where(china.cve_id.in_(by_cve)),
+    ).subquery()
+    current = related.join(source_snapshots, snapshots.id == related.c.snapshot_id).join(
+        source_records, source_records.c.current_snapshot_id == snapshots.id).join(data_sources).outerjoin(
+        disclosure_snapshot_reviews, disclosure_snapshot_reviews.c.snapshot_id == snapshots.id)
+    query = select(related.c.cve_id, func.count(), func.count(disclosure_snapshot_reviews.c.snapshot_id),
+        func.count().filter(snapshots.response_meta["reference_reviewed"].as_boolean().is_(True))
+    ).select_from(current).where(source_records.c.active, data_sources.c.key.in_(REVIEW_SOURCES)).group_by(related.c.cve_id)
+    for cve, total, reviewed, parsed in connection.execute(query):
+        by_cve[cve]["disclosure_check"] = {"total": total, "reviewed": reviewed, "references_checked": parsed}
 
 
 def attach_disclosure(connection, entries):

@@ -31,6 +31,7 @@ export type Snapshot = {
   byte_size: number;
   disclosure_excerpts?: DisclosureExcerpt[];
   analyst_observations?: AnalystObservation[];
+  reference_reviewed?: boolean | null;
   disclosure_review?: {
     parser_version: string;
     checked_at: string;
@@ -66,7 +67,10 @@ export type Dashboard = {
   sources: Source[];
 };
 
+export type DisclosureCheck = { total: number; reviewed: number; references_checked: number };
+
 export type DisclosureObservation = {
+  reference_platforms?: string[];
   kind: string;
   status: string;
   evidence_location?: string | null;
@@ -108,6 +112,7 @@ export type DisclosureReviewCoverage = {
 };
 
 export type Vulnerability = {
+  disclosure_check?: DisclosureCheck;
   disclosure_evidence?: DisclosureEvidence[];
   cve_id: string;
   title?: string | null;

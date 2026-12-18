@@ -56,6 +56,15 @@ class Disclosure(BaseModel):
 
     kind: Literal["poc", "exp", "unknown"]
     status: Literal["reported", "public", "withdrawn"]
+    reference_platforms: list[Literal["github", "exploit_db"]] = Field(
+        default_factory=list, max_length=2, exclude_if=lambda value: not value,
+    )
+
+    @field_validator("reference_platforms")
+    @classmethod
+    def normalize_platforms(cls, value):
+        return sorted(set(value))
+
     evidence_location: Literal["bulletin_summary", "bulletin_body"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )

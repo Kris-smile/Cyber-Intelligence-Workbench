@@ -46,7 +46,7 @@ docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python 
 
 ## 分页、日报与通知
 
-两个漏洞目录的页脚显示筛选后总数、当前页与总页数，可选择每页 10、25、50 或 100 条。打开漏洞详情可以核对披露声明、来源公告及所属快照。CVE Program、CNVD、CNNVD 的新快照在入库时核查，来源页显示已核查 / 已保存快照数。旧库可使用本地 CLI 补录核查标记。见[PoC/EXP 维护说明](docs/DISCLOSURE_COLLECTION.md)。
+两个漏洞目录的页脚显示筛选后总数、当前页与总页数，可选择每页 10、25、50 或 100 条。打开漏洞详情可以核对披露声明、来源公告及所属快照。CVE Program、NVD、GitHub Advisory、OSV、CNVD、CNNVD 的公告新快照在入库时核查，来源页显示已核查 / 已保存快照数。旧库可使用本地 CLI 补录核查标记。见[PoC/EXP 维护说明](docs/DISCLOSURE_COLLECTION.md)。
 
 在[每日情报日报](http://localhost:5173/#/reports)选择日期和时区，生成中文草稿。校阅后可保存新版本并发布。[系统设置](http://localhost:5173/#/settings)可设置生成上一自然日日报的时间，日程与 Telegram 通知初始关闭。接入可选通知服务见[n8n 配置](docs/NOTIFICATIONS.md)。
 
@@ -101,3 +101,7 @@ Playwright 使用运行中的后端与专用测试账号，运行前通过 `CIW_
 - [协作约定](AGENTS.md)、[目标](GOALS.md)、[阶段计划](PLANS.md)、[提示词规范](PROMPTS.md)
 - [产品需求](docs/PRD.md)、[系统架构](docs/SYSTEM_ARCHITECTURE.md)、[数据库设计](docs/DATABASE_DESIGN.md)、[API 设计](docs/API_DESIGN.md)
 - [安全设计](docs/SECURITY_DESIGN.md)、[数据源目录](docs/DATA_SOURCE_CATALOG.md)、[AI Agent 设计](docs/AI_AGENT_DESIGN.md)、[部署设计](docs/DEPLOYMENT.md)
+
+### GitHub 版本控制
+
+项目远程为 [Kris-smile/Cyber-Intelligence-Workbench](https://github.com/Kris-smile/Cyber-Intelligence-Workbench)。本机的远程地址保存在仓库的 Git 配置中。推送使用本机 Git 凭据管理器的 HTTPS 认证或已授权的 SSH 密钥。应用运行配置与 GitHub 身份验证独立。

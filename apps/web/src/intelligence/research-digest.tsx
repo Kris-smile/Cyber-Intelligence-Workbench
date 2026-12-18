@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { componentName } from "./catalogs";
 import type { DisclosureEvidence } from "./contracts";
-import { AdvisoryLink, ReviewLink, observationLabel } from "./editions";
+import { AdvisoryLink, PlatformReferences, ReviewLink, locationLabel, observationLabel } from "./editions";
 import { Badge, DataView, Empty, label, time, useData } from "./shared";
 import { sourceNames } from "./sources";
 
@@ -84,10 +84,11 @@ function DigestItem({ entry }: { entry: DigestEntry }) {
     {entry.observations.length > 0 && <details className="ciw-expand">
       <summary>核对披露证据（{entry.observations.length} 条）</summary>
       <ul className="ciw-observations">{entry.observations.map((item, i) => <li key={i}>
-        <span>{observationLabel(item)} · </span><AdvisoryLink source={item.source_key} url={item.source_url} />
+        <span>{observationLabel(item)} · 来源公告 </span><AdvisoryLink source={item.source_key} url={item.source_url} />
         {item.snapshot_id && <> · <a className="ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(item.snapshot_id)}`}>来源快照</a></>}
         {item.attribution === "analyst_review" && <ReviewLink observation={item} />}
-        <div className="ciw-cell-description">本地采集 {time(item.fetched_at)} · 上游日期 {time(item.upstream_updated_at)}</div>
+        <PlatformReferences platforms={item.reference_platforms} />
+        <div className="ciw-cell-description">{locationLabel(item.evidence_location)} · 本地采集 {time(item.fetched_at)} · 上游日期 {time(item.upstream_updated_at)}</div>
       </li>)}</ul>
     </details>}
     <footer>

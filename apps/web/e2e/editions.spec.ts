@@ -23,8 +23,8 @@ test("edition switch keeps native IDs, unknown disclosures and reporting advisor
     const responses: Record<string, unknown> = {
       "/api/v1/session": session,
       "/api/v1/vulnerabilities": [{ cve_id: "TEST-FIXTURE", kev_status: "listed", disclosure_evidence: [
-        { kind: "poc", status: "reported", source_key: "cve_program", source_url: url },
-      ] }],
+        { kind: "poc", status: "reported", source_key: "cve_program", source_url: url, reference_platforms: ["github", "exploit_db"] },
+      ], disclosure_check: { total: 2, reviewed: 1, references_checked: 1 } }],
       "/api/v1/china/advisories": [bulletin],
       "/api/v1/china/advisories/CNVD-FIXTURE": { ...bulletin, history: [bulletin] },
       [observationsPath]: notes,
@@ -35,10 +35,21 @@ test("edition switch keeps native IDs, unknown disclosures and reporting advisor
   await expect(page.getByRole("columnheader", { name: "PoC/EXP" })).toBeVisible();
   await expect(page.getByText("PoC · 已报告")).toBeVisible();
   await expect(page.getByRole("link", { name: "CVE Program" })).toHaveAttribute("href", url);
+  await expect(page.getByText("EXP · 已查记录未提及", { exact: true })).toBeVisible();
+  await expect(page.getByText("公告引用平台 · GitHub、Exploit-DB")).toBeVisible();
+  await expect(page.getByText(/已核查 1\/2 份快照 · 1 份待核查/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const table = page.locator(".ciw-cve-table");
+  expect(await table.evaluate(node => node.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+  await table.scrollIntoViewIfNeeded();
+  await expect(table.getByRole("link", { name: "CVE Program" })).toBeInViewport();
+  expect(await table.evaluate(node => node.parentElement!.scrollWidth <= node.parentElement!.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("link", { name: "中国版" }).click();
   await expect(page.getByRole("link", { name: "中国版" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("cell", { name: "来源未列 CVE" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "未知", exact: true })).toBeVisible();
+  await expect(page.getByText("PoC · 未知", { exact: true })).toBeVisible();
+  await expect(page.getByText("EXP · 未知", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "CNVD-FIXTURE" }).click();
   await expect(page.getByRole("heading", { name: "来源历史" })).toBeVisible();
   await page.getByText("登记公告核查").click();

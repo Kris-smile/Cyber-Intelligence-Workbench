@@ -75,7 +75,8 @@ def test_sync_reuses_job_and_preserves_provenance(monkeypatch):
             assert data["field_provenance"]["fields"]["title"]
             snapshot = client.get(f"/api/v1/source-snapshots/{data['claims'][0]['snapshot_id']}").json()["data"]
             assert snapshot["sha256"] and "compressed_body" not in snapshot
-            assert snapshot["disclosure_review"] is None
+            assert snapshot["disclosure_review"]["observations"] == []
+            assert data["disclosure_check"] == {"reviewed": 1, "references_checked": 1, "total": 1}
             assert client.get(f"{path}/revisions").json()["data"][0]["revision_no"] == 1
 
             component = data["ranges"][0]["component_id"]
