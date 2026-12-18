@@ -4,7 +4,7 @@ import { request } from "../api";
 import type { Session } from "../api";
 import { Button } from "../components/button";
 import { formText, useCommand } from "./commands";
-import { MarkdownArticle } from "./document-preview";
+import { MarkdownArticle, saveDocument } from "./document-preview";
 import { DataView, Empty, ErrorNotice, ListPager, Section, queryString, time, useData, usePagination } from "./shared";
 
 type Report = { id: string; report_date: string; timezone: string; lock_version: number;
@@ -94,9 +94,13 @@ export function ReportDetail({ id, revisionId, session }: { id: string; revision
   }
   return <DataView state={detail} onRetry={reload}>{({ data:r }) => {
     const showing = selected ?? r.selected_revision ?? r.current_draft;
+    const versionStatus = showing.id === r.published_revision_id ? "已发布"
+      : showing.id === r.current_draft_id ? "当前草稿" : "历史版本";
     return <>
-      <p className="ciw-window">{r.report_date} · {r.timezone} · {reportStatus(r)} · 正在查看第 {showing.revision_no} 版</p>
+      <p className="ciw-window">{r.report_date} · {r.timezone} · {versionStatus} · 正在查看第 {showing.revision_no} 版</p>
       <div className="ciw-report-controls">
+        <button className="ciw-secondary" type="button" onClick={() => saveDocument(showing.body_markdown,
+          `ciw-daily-${r.report_date}-r${showing.revision_no}.md`, "markdown")}>下载此版本</button>
         {showing.id !== r.current_draft_id && <button className="ciw-secondary" onClick={()=>{setSelected(undefined); window.location.hash = `/reports/${id}`;}}>查看当前草稿</button>}
         {r.published_revision && showing.id !== r.published_revision.id && <button className="ciw-secondary" onClick={()=>setSelected(r.published_revision!)}>查看已发布版</button>}
         {showing.id === r.current_draft_id && showing.id !== r.published_revision_id && <Button className="ciw-primary" disabled={cmd.pending}

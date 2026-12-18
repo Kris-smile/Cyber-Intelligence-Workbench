@@ -107,18 +107,20 @@ function unavailableReason(items: DisclosureEvidence[]) {
 
 type ReportProps = DisclosureProps & {
   available: boolean;
+  sourceHref: string;
+  onInvalidated: () => void;
   href: string;
   pending?: PendingReportReview | null;
   nativeSnapshot?: string;
   linkedCve?: string | null;
 };
 
-export function ReportDisclosure({ items = [], check, available, href, pending, nativeSnapshot, linkedCve }: ReportProps) {
+export function ReportDisclosure({ items = [], check, available, href, sourceHref, onInvalidated, pending, nativeSnapshot, linkedCve }: ReportProps) {
   const example = check?.snapshot_id ?? nativeSnapshot;
   return <Section title="研究报告与披露依据">
     {available && items.some(item => item.kind === "poc" && item.status === "withdrawn") &&
       <p>仍有当前依据确认 PoC 已公开，报告继续可用。下表列出了各自的公开与撤回记录。</p>}
-    {available ? <DocumentActions href={href} title="研究报告（Markdown）" format="markdown" />
+    {available ? <DocumentActions href={href} reportSource={sourceHref} onReportInvalidated={onInvalidated} title="研究报告（Markdown）" format="markdown" />
       : <p><strong>暂无研究报告。</strong>{unavailableReason(items)}</p>}
     {pending && <p>有一条关于公开 PoC 的 AI 建议待人工审核。{" "}
       <a className="ciw-text-link" href={`#/ai-runs/${encodeURIComponent(pending.run_id)}`}>查看待审建议</a> · {" "}

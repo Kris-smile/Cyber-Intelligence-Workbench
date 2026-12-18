@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+const session = { user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" };
 const cve = "CVE-2099-10001";
 const when = "2099-09-17T08:00:00Z";
 const published = "2099-01-01T00:00:00Z";
@@ -23,7 +24,7 @@ test("rolling briefing keeps disclosure kinds and timestamps distinct across win
     const url = new URL(route.request().url());
     const path = url.pathname;
     const reply = (data: unknown) => route.fulfill({ json: { data } });
-    if (path === "/api/v1/session") return reply({ user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" });
+    if (path === "/api/v1/session") return reply(session);
     if (path === "/api/v1/research-digest") {
       const hours = Number(url.searchParams.get("hours")), n = Number(url.searchParams.get("page"));
       const publishedOnly = url.searchParams.get("published_only") === "true";
@@ -41,8 +42,12 @@ test("rolling briefing keeps disclosure kinds and timestamps distinct across win
       return route.fulfill({ contentType: "text/markdown", body: "# 合成本期精选\n\n- 已按窗口筛选",
         headers: { "Content-Disposition": "attachment; filename=fixture.md" } });
     }
-    if (path.endsWith("/research-report.md")) return route.fulfill({ contentType: "text/markdown",
-      body: "# 合成研究报告\n\n## 当前披露依据\n\n&lt;em&gt;按文字显示的来源摘要&lt;/em&gt;\n\n- [cve\\_program](<https://www.cve.org/>) · 快照 `fixture-source`" });
+    if (path.endsWith("/research-report.md")) {
+      expect(url.searchParams.get("preview")).toBe("true");
+      return route.fulfill({json: { identifier: cve, generated_at: when, basis: "a".repeat(64),
+        filename: cve + "-research.md", snapshots: [{ snapshot_id: "fixture-source", source_key: "cve_program", external_key: cve }],
+        body: "# 合成研究报告\n\n## 当前披露依据\n\n&lt;em&gt;按文字显示的来源摘要&lt;/em&gt;\n\n- [cve\\_program](<https://www.cve.org/>) · 快照 `fixture-source`" }});
+    }
     if (path.endsWith("/inventory-rule")) return route.fulfill({ json: { revision: Number(url.searchParams.get("revision") ?? 2) } });
     if (path.endsWith("/revisions")) return reply([{ id: "r1", revision_no: 1, ...entry }]);
     if (path.endsWith(cve)) return reply({ ...entry, research_report_available: true, field_provenance: {}, claims: [], ranges: [], artifacts: [] });
@@ -95,7 +100,7 @@ test("rolling briefing keeps disclosure kinds and timestamps distinct across win
   await expect(dialog.getByRole("heading", { name: "当前披露依据" })).toBeVisible();
   await expect(dialog.getByText("<em>按文字显示的来源摘要</em>")).toBeVisible();
   await expect(dialog.locator("em")).toHaveCount(0);
-  await expect(dialog.getByRole("link", { name: "cve_program" })).toHaveAttribute("href", "https://www.cve.org/");
+  await expect(dialog.getByRole("link", { name: "cve_program", exact: true })).toHaveAttribute("href", "https://www.cve.org/");
   await expect(dialog.locator("code")).toHaveText("fixture-source");
   await dialog.getByRole("button", { name: "关闭预览" }).click();
   for (const [name, revision] of [["预览资产清单核查规则（JSON）", 2], ["预览第 1 版规则", 1]] as const) {
@@ -110,7 +115,7 @@ test("research library links observations and revision exports from a single fil
   await page.route("**/api/v1/**", async route => {
     const url = new URL(route.request().url());
     const data = url.pathname.endsWith("/session")
-      ? { user: { id: "fixture", login: "user", role: "analyst" }, csrf_token: "test" }
+      ? session
       : url.pathname.endsWith("/research-library")
         ? { items: url.searchParams.get("q") ? [] : [{identifier: cve, kind: "cve", cve_id: cve, title: "合成核查对象", task_count: 2,
             result_count: 1, research_report_available: true, latest_task_id: "latest-task", latest_result: {method_kind: "inventory",
@@ -132,4 +137,55 @@ test("research library links observations and revision exports from a single fil
   await page.getByLabel("搜索研究档案").fill("missing fixture");
   await page.getByRole("button", {name: "查询", exact: true}).click();
   await expect(page.getByText("没有符合条件的研究档案。")).toBeVisible();
+});
+
+test("report download rechecks the preview basis and saves only the reviewed bytes", async ({ page }) => {
+  const path = "/api/v1/vulnerabilities/" + cve;
+  const body = (version: number) => `# 版本 ${version}\n\n合成证据，文件保留尾行。\n`;
+  let version = 1;
+  let eligible = true;
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session")) return route.fulfill({json: {data: session}});
+    if (url.pathname === path) return route.fulfill({json: {data: { ...entry, research_report_available: eligible,
+      field_provenance: {}, claims: [], ranges: [], artifacts: [] }}});
+    if (url.pathname.endsWith("/revisions")) return route.fulfill({json: {data: []}});
+    if (url.pathname === path + "/research-report.md") {
+      if (!eligible) return route.fulfill({status: 404});
+      const basis = String(version).repeat(64);
+      if (url.searchParams.get("preview") === "true") return route.fulfill({json: {identifier: cve, basis,
+        filename: cve + "-research.md", generated_at: when, snapshots: [{snapshot_id: "s"+version, source_key: "nvd", external_key: cve}],
+        body: body(version)}});
+      return route.fulfill({ status: url.searchParams.get("verify_basis") === basis ? 204 : 412 });
+    }
+    return route.fulfill({status: 404});
+  });
+  await page.goto("/#/vulnerabilities/" + cve);
+  await page.getByRole("button", {name: /预览研究报告/}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", {name: "版本 1"})).toBeVisible();
+  version = 2;
+  await dialog.getByRole("button", {name: "下载此版本"}).click();
+  await expect(dialog).toContainText("报告依据已更新");
+  await expect(dialog.getByRole("button", {name: "下载此版本"})).toHaveCount(0);
+  expect(downloads).toBe(0);
+  await dialog.getByRole("button", {name: /重新预览/}).click();
+  await expect(dialog.getByRole("heading", {name: "版本 2"})).toBeVisible();
+  const nextDownload = page.waitForEvent("download");
+  await dialog.getByRole("button", {name: "下载此版本"}).click();
+  const file = await nextDownload;
+  expect(file.suggestedFilename()).toBe(cve + "-research.md");
+  const stream = await file.createReadStream();
+  const chunks = [];
+  for await (const chunk of stream!) chunks.push(chunk);
+  expect(Buffer.concat(chunks).equals(Buffer.from(body(2)))).toBe(true);
+  eligible = false;
+  await dialog.getByRole("button", {name: "下载此版本"}).click();
+  await expect(dialog.getByRole("link", {name: /查看.*快照/})).toHaveAttribute("href", "#/source-snapshots/s2");
+  await expect(dialog.getByRole("button", {name: "下载此版本"})).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("暂无研究报告。")).toBeVisible();
+  expect(downloads).toBe(1);
 });

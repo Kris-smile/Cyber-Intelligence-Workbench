@@ -17,7 +17,7 @@ const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFracti
 export function VulnerabilityView({ id }: { id: string }) {
   const path = `/vulnerabilities/${encodeURIComponent(id)}`;
   const [refresh, setRefresh] = useState(0);
-  const record = useData<VulnerabilityDetail>(path, refresh);
+  const record = useData<VulnerabilityDetail>(path, refresh, true);
   return (
     <DataView state={record} onRetry={() => setRefresh((previous) => previous + 1)}>
       {({ data }) => (
@@ -41,7 +41,7 @@ export function VulnerabilityView({ id }: { id: string }) {
               <DocumentActions href={`/api/v1${path}/inventory-rule`} title="资产清单核查规则（JSON）" format="json" />
             </div>
           </Section>
-          <ReportDisclosure items={data.disclosure_evidence} check={data.disclosure_check}
+          <ReportDisclosure onInvalidated={() => setRefresh(n => n + 1)} sourceHref={`#${path}`} items={data.disclosure_evidence} check={data.disclosure_check}
             available={data.research_report_available} pending={data.pending_report_review} href={`/api/v1${path}/research-report.md`} />
           <Section title="受影响组件">
             {data.ranges.length ? (

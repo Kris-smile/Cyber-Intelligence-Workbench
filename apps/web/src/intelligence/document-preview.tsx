@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "../api";
-import { ErrorNotice } from "./shared";
+import { ErrorNotice, time } from "./shared";
 
 // The export templates use escaped text, inline code and named HTTPS advisory citations.
 function literalText(value: string) {
@@ -39,48 +39,150 @@ export function MarkdownArticle({ body }: { body: string }) {
   </div>)}</article>;
 }
 
-type DocumentProps = { href: string; title: string; format: "markdown" | "json" };
+type DocumentProps = { href: string; title: string; format: "markdown" | "json"; reportSource?: string; onReportInvalidated?: () => void };
+type Snapshot = { snapshot_id: string; source_key: string; external_key: string };
+type ReportPreview = { body: string; filename: string; identifier: string; generated_at: string; basis: string; snapshots: Snapshot[] };
+type Preview = { body: string; filename: string; report?: ReportPreview; rule?: { cve_id?: string; revision: number } };
+type DownloadState = "ready" | "checking" | "changed" | "unavailable" | "failed";
 
-function PreviewDialog({ href, title, format, onClose }: DocumentProps & { onClose: () => void }) {
+export function saveDocument(body: string, filename: string, format: "markdown" | "json") {
+  const type = format === "json" ? "application/json" : "text/markdown;charset=utf-8";
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function loadPreview({ href, format, reportSource }: DocumentProps, signal: AbortSignal): Promise<Preview> {
+  const url = new URL(href, window.location.origin);
+  if (reportSource) url.searchParams.set("preview", "true");
+  const response = await fetch(url, { signal, cache: "no-store" });
+  if (!response.ok) throw new ApiError(response.status, response.headers.get("X-Request-ID") ?? undefined);
+  if (reportSource) {
+    const report: ReportPreview = await response.json();
+    if (!/^[0-9a-f]{64}$/.test(report.basis) || typeof report.body !== "string" || !Array.isArray(report.snapshots)) {
+      throw new Error("Invalid report preview");
+    }
+    return { body: report.body, filename: report.filename, report };
+  }
+  const filename = /filename="([^"]+)"/i.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+  if (format === "json") {
+    const rule = await response.json();
+    return { body: JSON.stringify(rule, null, 2), filename: filename ?? "inventory-rule.json", rule };
+  }
+  return { body: await response.text(), filename: filename ?? "research-digest.md" };
+}
+
+function PreviewDialog({ href, title, format, reportSource, onClose, onUnavailable }: DocumentProps & {
+  onClose: () => void; onUnavailable: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const verification = useRef<AbortController | null>(null);
   const titleId = useId();
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ body: string } | { error: unknown }>();
+  const [result, setResult] = useState<Preview | { error: unknown }>();
+  const [download, setDownload] = useState<DownloadState>("ready");
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
-    return () => element.close();
+    return () => { verification.current?.abort(); element.close(); };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    async function load() {
-      const response = await fetch(href, { signal: controller.signal });
-      if (!response.ok) throw new ApiError(response.status, response.headers.get("X-Request-ID") ?? undefined);
-      const body = format === "json" ? JSON.stringify(await response.json(), null, 2) : await response.text();
-      if (!controller.signal.aborted) setResult({ body });
-    }
-    load().catch((error: unknown) => { if (!controller.signal.aborted) setResult({ error }); });
+    loadPreview({ href, format, title, reportSource }, controller.signal).then(data => {
+      if (!controller.signal.aborted) setResult(data);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (reportSource && error instanceof ApiError && error.status === 404) {
+        setDownload("unavailable");
+        onUnavailable();
+      } else setResult({ error });
+    });
     return () => controller.abort();
-  }, [href, format, retry]);
+  }, [href, format, title, reportSource, retry, onUnavailable]);
 
-  return <dialog ref={dialog} className="ciw-document-dialog" aria-labelledby={titleId} onClose={event => { if (!event.currentTarget.open) onClose(); }}>
+  function reload() { setResult(undefined); setDownload("ready"); setRetry(n => n + 1); }
+  async function downloadVersion(document: Preview) {
+    if (!document.report) {
+      saveDocument(document.body, document.filename, format);
+      return;
+    }
+    if (verification.current) return;
+    const controller = new AbortController();
+    verification.current = controller;
+    setDownload("checking");
+    try {
+      const url = new URL(href, window.location.origin);
+      url.searchParams.set("verify_basis", document.report.basis);
+      const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+      if (controller.signal.aborted || !dialog.current?.open) return;
+      if (response.status === 412) { setDownload("changed"); return; }
+      if (response.status === 404) { setDownload("unavailable"); onUnavailable(); return; }
+      if (response.status !== 204) throw new Error("Report verification failed");
+      saveDocument(document.body, document.filename, format);
+      setDownload("ready");
+    } catch {
+      if (!controller.signal.aborted) setDownload("failed");
+    } finally { verification.current = null; }
+  }
+
+  const doc = result && "body" in result ? result : undefined;
+  const invalid = download === "unavailable" || download === "changed";
+  const source = doc?.report?.snapshots[0];
+  const sourceHref = source ? "#/source-snapshots/" + encodeURIComponent(source.snapshot_id) : reportSource;
+  return <dialog ref={dialog} className="ciw-document-dialog" aria-labelledby={titleId}
+    onClose={event => { if (!event.currentTarget.open) onClose(); }}>
     <div className="ciw-document-header">
       <h2 id={titleId}>{title}</h2>
       <button type="button" className="ciw-secondary" autoFocus onClick={() => dialog.current?.close()}>关闭预览</button>
     </div>
     <div className="ciw-document-body" tabIndex={0} aria-label="预览正文" role="region">
-      {!result ? <p role="status">正在读取文档…</p> : "error" in result
-        ? <ErrorNotice error={result.error} onRetry={() => { setResult(undefined); setRetry(n => n + 1); }} />
-        : format === "json" ? <pre>{result.body}</pre> : <MarkdownArticle body={result.body} />}
+      {download === "changed" && <div role="status"><p>报告依据已更新，请重新预览后下载。</p>
+        <button className="ciw-secondary" type="button" onClick={reload}>重新预览最新版</button></div>}
+      {download === "unavailable" && <div role="status"><p>当前来源已不支持生成这份报告。</p>
+        <a className="ciw-text-link" href={sourceHref} onClick={() => dialog.current?.close()}>{source ? "查看预览依据快照" : "查看来源记录"}</a></div>}
+      {!invalid && (!result ? <p role="status">正在读取文档…</p> : "error" in result
+        ? <ErrorNotice error={result.error} onRetry={reload} />
+        : <>
+          {result.report && <><p>{result.report.identifier} · 生成时间 {time(result.report.generated_at)}</p>
+            <details className="ciw-expand"><summary>依据快照（{result.report.snapshots.length}）</summary>
+              <ul>{result.report.snapshots.map(s => <li key={s.snapshot_id}>
+                <a className="ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(s.snapshot_id)}`}>
+                  {s.source_key} · {s.external_key} · {s.snapshot_id}</a></li>)}</ul>
+            </details></>}
+          {result.rule && <p>{result.rule.cve_id} 资产清单规则 · 第 {result.rule.revision} 版</p>}
+          {format === "json" ? <pre>{result.body}</pre> : <MarkdownArticle body={result.body} />}
+        </>)}
     </div>
+    {doc && !invalid && <div className="ciw-document-footer">
+      {download === "failed" && <span role="alert">版本核对失败，请重试。</span>}
+      <button className="ciw-primary" type="button" disabled={download === "checking"} onClick={() => downloadVersion(doc)}>
+        {download === "checking" ? "正在核对版本…" : "下载此版本"}</button>
+    </div>}
   </dialog>;
 }
 
-export function DocumentActions({ href, title, format }: DocumentProps) {
+export function DocumentActions(props: DocumentProps) {
+  const actions = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  return <div className="ciw-document-actions">
-    <button className="ciw-text-link" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>预览{title}</button>
-    <a className="ciw-text-link" href={href} download aria-label={`下载${title}`}>下载</a>
-    {open && <PreviewDialog key={href} href={href} title={title} format={format} onClose={() => setOpen(false)} />}
+  const [unavailable, setUnavailable] = useState(false);
+  const markUnavailable = useCallback(() => setUnavailable(true), []);
+  function close() {
+    setOpen(false);
+    if (unavailable) {
+      // The original trigger was removed. Return focus to the refreshed report section or library record.
+      const parent = actions.current?.closest<HTMLElement>("section, tr");
+      if (parent) { parent.tabIndex = -1; parent.focus(); }
+      props.onReportInvalidated?.();
+    }
+  }
+  return <div ref={actions} className="ciw-document-actions">
+    {unavailable ? <a className="ciw-text-link" href={props.reportSource}>查看来源记录</a> : <>
+      <button className="ciw-text-link" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>预览{props.title}</button>
+      <a className="ciw-text-link" href={props.href} download aria-label={`下载${props.title}`}>下载</a>
+    </>}
+    {open && <PreviewDialog {...props} key={props.href} onClose={close} onUnavailable={markUnavailable} />}
   </div>;
 }

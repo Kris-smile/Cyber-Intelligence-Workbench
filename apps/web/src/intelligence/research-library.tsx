@@ -14,7 +14,7 @@ export function ResearchLibrary() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
-  const state = useData<Library>("/research-library" + queryString({ q: query, page: String(page) }), refresh);
+  const state = useData<Library>("/research-library" + queryString({ q: query, page: String(page) }), refresh, true);
   return <>
     <form className="ciw-filters" onSubmit={event => {
       event.preventDefault();
@@ -41,7 +41,7 @@ export function ResearchLibrary() {
             <td>{row.latest_result ? <><Badge value={row.latest_result.method_kind} /> <Badge value={row.latest_result.outcome} />
               <a className="ciw-cell-description ciw-text-link" href={row.latest_result.task_id ? `#/research-tasks/${row.latest_result.task_id}` : detail}>{time(row.latest_result.observed_at)}</a></> : "待核查"}</td>
             <td>{row.research_report_available
-              ? <DocumentActions href={resource + "/research-report.md"} title="研究报告" format="markdown" />
+              ? <DocumentActions reportSource={detail} onReportInvalidated={() => setRefresh(n => n + 1)} href={resource + "/research-report.md"} title="研究报告" format="markdown" />
               : <a className="ciw-text-link" href={detail}>查看来源记录</a>}
               {row.kind === "cve" && <DocumentActions href={resource + "/inventory-rule"} title="资产清单规则" format="json" />}</td>
           </tr>; })}</tbody>

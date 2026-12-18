@@ -1,17 +1,23 @@
 """Export the current source assessment and local verification history for one CVE."""
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from hashlib import sha256
 from html import escape
+import json
 import re
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from ciw.china_api import advisory_query, attach_report_evidence, current_query, include_evidence, record, snap
 from ciw.china_import import NATIVE_IDS, official_article
 from ciw.config import engine
 from ciw.impact import impact_dimensions
-from ciw.disclosure import advisory_url, attach_disclosure
+from ciw.disclosure import advisory_snapshot_pairs, advisory_url, attach_disclosure
+from ciw.disclosure_review import REVIEW_SOURCES
 from ciw.intel_api import CVE_PATTERN, expensive, one
 from ciw.intel_schema import (
     affected_ranges, components, data_sources, intelligence_claims, source_records,
@@ -30,6 +36,17 @@ METHOD = {"inventory": "资产清单核查", "patch": "补丁核查", "configura
 OUTCOME = {"confirmed": "已确认", "failed": "未通过", "inconclusive": "证据不足"}
 FIELDS = {"title": "标题", "description": "摘要", "lifecycle_status": "生命周期", "published_at": "发布日期",
           "cvss": "CVSS", "kev_status": "KEV", "epss": "EPSS"}
+
+
+@dataclass
+class ReportBasis:
+    snapshot_ids: set[UUID] = field(default_factory=set)
+    review_ids: set[UUID] = field(default_factory=set)
+
+
+BasisParam = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$", max_length=64)]
+# Each generation time occupies a dedicated line element. Source text cannot supply a timestamp slot.
+GENERATED_AT = object()
 
 
 def literal(value):
@@ -117,13 +134,17 @@ def verification_lines(conn, target):
     return lines
 
 
-def disclosure_lines(conn, evidence, cve_id):
+def disclosure_lines(conn, evidence, cve_id, basis):
+    basis.snapshot_ids.update(item["snapshot_id"] for item in evidence)
+    basis.review_ids.update(item["review_id"] for item in evidence if item.get("review_id"))
     lines = []
     snapshot_keys = dict(conn.execute(select(source_snapshots.c.id, source_records.c.external_key)
         .select_from(source_snapshots.join(source_records, source_records.c.id == source_snapshots.c.record_id))
         .where(source_snapshots.c.id.in_({item["snapshot_id"] for item in evidence}))).all()) if evidence else {}
     for kind, label in (("poc", "PoC"), ("exp", "EXP"), ("unknown", "类型未明确")):
-        items = [x for x in evidence if x["kind"] == kind]
+        items = sorted((x for x in evidence if x["kind"] == kind), key=lambda x: (
+            x["source_key"], str(x["snapshot_id"]), x["status"], x.get("evidence_location") or "",
+            tuple(x.get("reference_platforms", ())), str(x.get("review_id", ""))))
         if not items and kind == "unknown":
             continue
         if not items:
@@ -150,7 +171,7 @@ def require_public_poc(available):
         raise HTTPException(404, "research_report_unavailable")
 
 
-def render_report(conn, cve_id):
+def render_report(conn, cve_id, basis):
     v, rev = vulnerabilities.c, vulnerability_revisions.c
     data = one(conn, select(v.cve_id, v.first_seen_at, vulnerability_revisions).select_from(
         vulnerabilities.join(vulnerability_revisions, v.current_revision_id == rev.id)
@@ -162,7 +183,7 @@ def render_report(conn, cve_id):
     severity = {"critical": "严重", "high": "高", "medium": "中", "low": "低", "none": "无"}
     kev = {"listed": "已收录", "absent": "已同步目录中未收录", "unknown": "覆盖未知"}
     lines = [f"# {cve_id} 漏洞研究报告", "", literal(data["title"] or "来源未提供标题"), "",
-             f"- 导出时间 {stamp(datetime.now(UTC))} · 本地首次观察 {stamp(data['first_seen_at'])}",
+             GENERATED_AT, f"- 本地首次观察 {stamp(data['first_seen_at'])}",
              f"- 修订 {data['revision_no']} · 修订时间 {stamp(data['effective_at'])} · 修订 ID `{data['id']}`",
              f"- 生命周期 {lifecycle[data['lifecycle_status']]} · 来源发布日期 {stamp(data['published_at'])}",
              "", "## 公告影响与条件", "", literal(data["description"] or "来源未提供影响摘要。"), "",
@@ -192,8 +213,9 @@ def render_report(conn, cve_id):
     if len(ranges) > DISPLAY_LIMIT:
         lines.append(f"版本范围超过 {DISPLAY_LIMIT} 条，报告展示前 {DISPLAY_LIMIT} 条。")
     lines.extend(["", "## 当前公告的公开披露证据", ""])
-    lines.extend(disclosure_lines(conn, data["disclosure_evidence"], cve_id))
+    lines.extend(disclosure_lines(conn, data["disclosure_evidence"], cve_id, basis))
     rule = rule_for(conn, cve_id, data["revision_no"])
+    basis.snapshot_ids.update(UUID(item["snapshot_id"]) for item in rule["ranges"])
     lines.extend(["", "## 自有资产的只读清单核查范围", "",
                   f"- CycloneDX 规则修订 {rule['revision']} · 可供核查的版本范围 {len(rule['ranges'])} 条"
                   f" · 缺少可用规则的范围 {rule['unassessed_ranges']} 条",
@@ -202,6 +224,7 @@ def render_report(conn, cve_id):
     lines.extend(["", "## 本地核查记录", "", *verification_lines(conn, data["vulnerability_id"]),
                   "", "## 当前修订的来源依据", ""])
     fields, claims = cited_claims(conn, projection)
+    basis.snapshot_ids.update(row.snapshot_id for row in claims[:DISPLAY_LIMIT])
     for row in claims[:DISPLAY_LIMIT]:
         url = public_url(row.key, row.external_key, cve_id, row.snapshot_url)
         title = literal(f"{row.key} · {row.external_key}")
@@ -214,39 +237,66 @@ def render_report(conn, cve_id):
         lines.append("当前修订没有字段级声明。")
     if len(claims) > DISPLAY_LIMIT:
         lines.append(f"字段声明超过 {DISPLAY_LIMIT} 条，展示前 {DISPLAY_LIMIT} 条。")
-    return "\n".join(lines) + "\n"
+    return lines
 
 
-def download(content, identifier):
-    return Response(content, media_type="text/markdown", headers={
-        "Content-Disposition": f'attachment; filename="{identifier}-research.md"',
-        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-    })
+def report_response(conn, identifier, lines, basis, preview, verify_basis, *, mapped_cve=None):
+    filename = f"{identifier}-research.md"
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    generated_at = stamp(datetime.now(UTC))
+    if preview or verify_basis:
+        # Include every applicable current advisory, even a revision with no explicit disclosure.
+        pairs = advisory_snapshot_pairs([mapped_cve or identifier])
+        current = pairs.join(source_records, source_records.c.current_snapshot_id == pairs.c.snapshot_id).join(data_sources)
+        basis.snapshot_ids.update(conn.scalars(select(pairs.c.snapshot_id).select_from(current).where(
+            source_records.c.active, data_sources.c.key.in_(REVIEW_SOURCES))))
+        canonical = [None if line is GENERATED_AT else line for line in lines]
+        inputs = [identifier, canonical, sorted(map(str, basis.snapshot_ids)), sorted(map(str, basis.review_ids))]
+        fingerprint = sha256(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        if verify_basis:
+            if verify_basis != fingerprint:
+                raise HTTPException(412, "research_report_changed", headers=headers)
+            return Response(status_code=204, headers=headers)
+
+    body = "\n".join(f"- 导出时间 {generated_at}" if line is GENERATED_AT else line for line in lines) + "\n"
+    if preview:
+        records = source_snapshots.join(source_records, source_records.c.id == source_snapshots.c.record_id).join(data_sources)
+        sources = conn.execute(select(source_snapshots.c.id, data_sources.c.key, source_records.c.external_key)
+            .select_from(records).where(source_snapshots.c.id.in_(basis.snapshot_ids)).order_by(
+                data_sources.c.key, source_records.c.external_key, source_snapshots.c.id))
+        snapshots = [{"snapshot_id": str(row.id), "source_key": row.key, "external_key": row.external_key} for row in sources]
+        return JSONResponse({"identifier": identifier, "generated_at": generated_at, "basis": fingerprint,
+                             "snapshots": snapshots, "body": body, "filename": filename}, headers=headers)
+    return Response(body, media_type="text/markdown", headers={**headers, "Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.get("/vulnerabilities/{cve_id}/research-report.md", dependencies=[Depends(expensive)])
-def export_report(cve_id: str):
+def export_report(cve_id: str, preview: bool = False, verify_basis: BasisParam = None):
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        return download(render_report(conn, cve_id.upper()), cve_id.upper())
+        identifier = cve_id.upper()
+        basis = ReportBasis()
+        lines = render_report(conn, identifier, basis)
+        return report_response(conn, identifier, lines, basis, preview, verify_basis)
 
 
 @router.get("/china/advisories/{native_id}/research-report.md", dependencies=[Depends(expensive)])
-def export_china_report(native_id: str):
+def export_china_report(native_id: str, preview: bool = False, verify_basis: BasisParam = None):
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         row = one(conn, current_query.where(record.external_key == native_id.upper()), "advisory_not_found")
         require_public_poc(report_identifiers(conn, [row["cve_id"] or row["native_id"]]))
         include_evidence(conn, [row], international=True)
         attach_report_evidence(conn, row)
+        basis = ReportBasis({row["snapshot_id"]})
         identifier = row["native_id"]
         url = public_url(row["source_key"], identifier, row["cve_id"], row["canonical_url"])
         lines = [f"# {identifier} 漏洞研究报告", "", literal(row["title"]), "",
-                 f"- 导出时间 {stamp(datetime.now(UTC))} · 来源 {literal(row['source_key'])}",
+                 GENERATED_AT, f"- 来源 {literal(row['source_key'])}",
                  f"- 公告发布日期 {row['published_at'] or '未知'} · 本地采集时间 {stamp(row['fetched_at'])}",
                  f"- 当前快照 `{row['snapshot_id']}` · 公告明示的 CVE：{row['cve_id'] or '未知'}"]
         if url:
             lines.append(f"- [来源公告](<{url}>)")
         lines.extend(["", "## 本公告及明示关联漏洞的披露依据", "",
-                      *disclosure_lines(conn, row["report_evidence"], row["cve_id"]), "", "## 公告修订记录", ""])
+                      *disclosure_lines(conn, row["report_evidence"], row["cve_id"], basis), "", "## 公告修订记录", ""])
         history = conn.execute(advisory_query.where(record.id == row["id"])
             .order_by(snap.fetched_at.desc(), snap.id.desc()).limit(DISPLAY_LIMIT+1)).mappings().all()
         for entry in history[:DISPLAY_LIMIT]:
@@ -258,6 +308,7 @@ def export_china_report(native_id: str):
         if not observed["data"]:
             lines.append("尚未登记本地观察。")
         for item in observed["data"]:
+            basis.snapshot_ids.add(item["snapshot_id"])
             lines.extend(["", f"- {METHOD[item['method_kind']]} · {OUTCOME[item['outcome']]} · "
                           f"观察时间 {stamp(item['observed_at'])}",
                           f"  - 环境：{literal(item['environment_summary'])}",
@@ -269,9 +320,9 @@ def export_china_report(native_id: str):
             vulnerabilities.c.cve_id == row["cve_id"], vulnerabilities.c.current_revision_id.is_not(None)))
         if linked:
             lines.extend(["", "## 关联 CVE 的影响范围与本地核查", "",
-                          render_report(conn, row["cve_id"])])
+                          *render_report(conn, row["cve_id"], basis)])
         else:
             lines.extend(["", "## 影响范围及本地核查", "",
                           "当前中国版公告快照仅提供标题、日期和披露声明；详细影响与版本范围待核实。",
                           "该公告尚未关联国际目录中的 CVE 修订。"])
-        return download("\n".join(lines) + "\n", identifier)
+        return report_response(conn, identifier, lines, basis, preview, verify_basis, mapped_cve=row["cve_id"])

@@ -162,12 +162,16 @@ def test_confirmed_suggestion_follows_its_exact_snapshot_and_review(db, monkeypa
         assert public_row["cve_id"] == CVE and public_row["native_id"] == origin.native_id
         assert public_row["observations"] == [observation]
         assert data(snapshot_path)["disclosure_review"]["observations"] == []
+        report_path = f"/api/v1/{intl_path}/research-report.md"
+        prior_basis = client.get(report_path, params={"preview": True}).json()["basis"]
         post(decisions, {"decision": "needs_changes"})
+        assert client.get(report_path, params={"verify_basis": prior_basis}).status_code == 404
         assert data(china_path)["pending_report_review"] is None
         check_reports(False)
         post(decisions, {"decision": "accepted"})
         observation, = data(intl_path)["disclosure_evidence"]
         check_reports(True)
+        assert client.get(report_path, params={"verify_basis": prior_basis}).status_code == 412
         with db.begin() as conn:
             import_advisories(conn, [fixture_advisory(cve_id=CVE, source_updated_at="2099-02-01T10:00:00Z")])
         assert data(china_path)["disclosure_evidence"] == data(intl_path)["disclosure_evidence"] == []

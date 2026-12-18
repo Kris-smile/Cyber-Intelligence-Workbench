@@ -191,3 +191,77 @@ def test_shared_material_keeps_both_international_advisory_claims(db):
         assert {x["source_key"]: x["status"] for x in disclosure_by_cve(conn, [CVE])[CVE]} == {
             "cve_program": "withdrawn", "nvd": "public"}
         assert [row.source_key for row in conn.execute(catalog_query(CVE))] == ["nvd"]
+
+
+def test_verify_preview_checks_current_sources_review_eligibility_and_rendered_content(db, monkeypatch):
+    from sqlalchemy import update
+
+    actor = uuid4()
+    other_id = "CNVD-2099-00002"
+    def advisory(day, public, *, sibling=False):
+        identifier = other_id if sibling else "CNVD-2099-00001"
+        return fixture_advisory(cve_id=CVE, native_id=identifier, title=f"Fixture day {day}",
+            canonical_url=f"https://www.cnvd.org.cn/flaw/show/{identifier}",
+            disclosures=[] if sibling else [{"kind": "poc", "status": "public" if public else "withdrawn"}],
+            source_updated_at=f"2099-02-{day:02}T11:00:00Z")
+
+    with db.begin() as conn:
+        users.metadata.create_all(conn, tables=(china_advisory_snapshots, china_observations, audit_events,
+                                                research_results, research_tasks))
+        conn.execute(users.insert().values(id=actor, login_key="reader", password_hash="unused", role="analyst"))
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START, Claim(CVE, "title", "Fixture", "/title")),)))
+        task = uuid4()
+        conn.execute(research_tasks.insert().values(id=task, vulnerability_id=conn.scalar(select(vulnerabilities.c.id)),
+            owner_id=actor, title="Original note", objective="Check"))
+        import_advisories(conn, [advisory(1, True), advisory(1, False, sibling=True)])
+    monkeypatch.setattr(research_export, "engine", lambda: db)
+    monkeypatch.setattr(auth, "limit", lambda *_: None)
+    monkeypatch.setitem(app.dependency_overrides, auth.session, lambda: ({"id": actor, "role": "analyst"}, "fixture"))
+    paths = [f"/api/v1/vulnerabilities/{CVE}/research-report.md",
+             "/api/v1/china/advisories/CNVD-2099-00001/research-report.md"]
+    with TestClient(app) as client:
+        def previews():
+            replies = [client.get(path, params={"preview": True}) for path in paths]
+            assert all(r.is_success and "no-store" in r.headers["cache-control"] for r in replies)
+            return [r.json() for r in replies]
+
+        def verify(versions, expected):
+            for path, version in zip(paths, versions):
+                response = client.get(path, params={"verify_basis": version["basis"]})
+                assert response.status_code == expected, response.text
+                if expected == 204:
+                    assert response.content == b"" and "no-store" in response.headers["cache-control"]
+                else:
+                    assert response.json()["error"]["code"] == {404: "research_report_unavailable", 412: "research_report_changed"}[expected]
+
+        first = previews()
+        for doc, identifier in zip(first, (CVE, "CNVD-2099-00001")):
+            assert doc["identifier"] == identifier and doc["filename"] == identifier + "-research.md"
+            assert {s["external_key"] for s in doc["snapshots"]} == {CVE, "CNVD-2099-00001", other_id}
+            assert doc["generated_at"] in doc["body"] and "Original note" in doc["body"]
+        # Repeat after advancing only the export clock. The basis must not contain the generation time.
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2100, 1, 1, tzinfo=tz)
+        monkeypatch.setattr(research_export, "datetime", Later)
+        second = previews()
+        assert [s["basis"] for s in first] == [s["basis"] for s in second]
+        assert first[0]["generated_at"] != second[0]["generated_at"]
+        verify(first, 204)
+        # An explicitly mapped sibling changes while the report-qualifying source stays public.
+        with db.begin() as conn:
+            import_advisories(conn, [advisory(2, False, sibling=True)])
+        verify(first, 412)
+        revised = previews()
+        verify(revised, 204)
+        with db.begin() as conn:
+            conn.execute(update(research_tasks).where(research_tasks.c.id == task).values(title="Corrected note"))
+        verify(revised, 412)
+        corrected = previews()
+        assert all("Corrected note" in doc["body"] for doc in corrected)
+        with db.begin() as conn:
+            import_advisories(conn, [advisory(3, False)])
+        verify(corrected, 404)
+        for path in paths:
+            assert client.get(path, params={"preview": True}).status_code == 404

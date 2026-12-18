@@ -92,7 +92,7 @@ function BulletinObservations({ bulletin, session, refreshBulletin }: {
 
 export function ChinaDetail({ id, session }: { id: string; session: Session }) {
   const [refresh, setRefresh] = useState(0);
-  const state = useData<Detail>("/china/advisories/" + encodeURIComponent(id), refresh);
+  const state = useData<Detail>("/china/advisories/" + encodeURIComponent(id), refresh, true);
   return <DataView state={state} onRetry={() => setRefresh((n) => n + 1)}>{({ data }) => <>
     <Section title={data.title}><Definition values={[
       ["中国漏洞编号", data.native_id], ["CVE 映射", data.cve_id ?? "来源未列 CVE"],
@@ -100,7 +100,7 @@ export function ChinaDetail({ id, session }: { id: string; session: Session }) {
       ["发布日期", data.published_at], ["本地采集", time(data.fetched_at)],
     ]} />
     </Section>
-    <ReportDisclosure items={data.report_evidence ?? data.disclosure_evidence} check={data.report_check ?? data.disclosure_check}
+    <ReportDisclosure onInvalidated={() => setRefresh(n => n + 1)} sourceHref={`#/vulnerabilities/china/${encodeURIComponent(id)}`} items={data.report_evidence ?? data.disclosure_evidence} check={data.report_check ?? data.disclosure_check}
       available={data.research_report_available} pending={data.pending_report_review} nativeSnapshot={data.snapshot_id} linkedCve={data.cve_id}
       href={`/api/v1/china/advisories/${encodeURIComponent(data.native_id)}/research-report.md`} />
     <BulletinObservations bulletin={data} session={session} refreshBulletin={() => setRefresh(n => n + 1)} />

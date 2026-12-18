@@ -573,3 +573,5 @@ button.ciw-metric { cursor: pointer; }
 @media (max-width: 760px) {
   .ciw-poc-catalog td[colspan] { display: block; }
 }
+.ciw-document-body { min-height: 0; overflow-wrap: anywhere; }
+.ciw-document-footer { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; padding: .7rem 1.25rem; border-top: 1px solid var(--ciw-line); }
