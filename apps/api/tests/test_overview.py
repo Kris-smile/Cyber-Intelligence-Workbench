@@ -47,10 +47,13 @@ def test_dashboard_distinguishes_initial_and_observed_empty_catalogs(db, workspa
                                  "new_poc_disclosures": None, "open_research_tasks": 0}
     assert initial["remediation_queue"] == initial["new_poc_evidence"] == []
     with db.begin() as conn:
+        ingest_batch(conn, "epss", SourceBatch((), complete=True), now=START)
+    assert load("2099-01-01")["metrics"]["new_poc_disclosures"] is None
+    with db.begin() as conn:
         ingest_batch(conn, "github_advisory", SourceBatch((), complete=True), now=START)
     synced = load("2099-01-01")["metrics"]
     assert synced["new_cves"] == synced["high_risk_cves"] == 0
-    assert synced["new_poc_disclosures"] is None
+    assert synced["new_poc_disclosures"] == 0
     with db.begin() as conn:
         import_advisories(conn, [fixture_advisory(disclosures=[{"kind": "poc", "status": "public"}])])
         import_advisories(conn, [fixture_advisory(source_updated_at="2099-02-01T10:00:00Z", title="Correction",
