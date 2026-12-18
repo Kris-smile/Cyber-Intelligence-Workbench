@@ -12,9 +12,10 @@ export function useCatalogPagination() {
   };
 }
 
-export function CatalogPager({ metadata, setPage, setSize, name = "漏洞目录分页" }: {
+export function CatalogPager({ metadata, setPage, setSize, name = "漏洞目录分页", unit = "条" }: {
   metadata: PageMetadata;
   name?: string;
+  unit?: string;
   setPage: (value: number) => void;
   setSize: (value: number) => void;
 }) {
@@ -31,7 +32,7 @@ export function CatalogPager({ metadata, setPage, setSize, name = "漏洞目录�
   }
   return <nav className="ciw-pagination ciw-catalog-pager" aria-label={name}>
     <span className="ciw-page-count" aria-live="polite">
-      共 {total.toLocaleString("zh-CN")} 条{total_pages > 0 ? ` · 第 ${page} / ${total_pages} 页` : " · 0 页"}
+      共 {total.toLocaleString("zh-CN")} {unit}{total_pages > 0 ? ` · 第 ${page} / ${total_pages} 页` : " · 0 页"}
     </span>
     <label>每页 <select aria-label="每页条数" value={page_size} onChange={(event) => setSize(Number(event.target.value))}>
       {[10, 25, 50, 100].map((size) => <option key={size} value={size}>{size} 条</option>)}

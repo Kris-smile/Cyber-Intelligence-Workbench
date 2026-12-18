@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 
-import { AdvisoryLink, DisclosureCell, PlatformReferences, ReviewLink, locationLabel } from "./editions";
+import { DisclosureCell } from "./editions";
 import { CatalogPager, useCatalogPagination } from "./catalog-pagination";
 import { Button } from "../components/button";
-import type { AnalystObservation, Artifact, Component, DisclosureObservation, Vulnerability } from "./contracts";
+import type { Artifact, Component, Vulnerability } from "./contracts";
 import { Badge, DataView, Empty, ListPager, label, queryString, time, useData, usePagination } from "./shared";
 
 type VulnerabilityFilters = { q: string; severity: string; lifecycle_status: string };
@@ -164,82 +164,6 @@ export function ComponentHotspots() {
           <td>{item.ecosystem}</td><td>{item.cve_count}</td><td>{item.high_count}</td><td>{item.watched ? "已关注" : "未关注"}</td>
         </tr>)}</tbody>
       </table></div> : <Empty>该窗口内暂无关联到组件的有效 CVE 修订。</Empty>}
-    </>}</DataView>
-  </>;
-}
-
-type PublicPocRecord = {
-  cve_id: string | null;
-  catalog_cve: string | null;
-  native_id: string | null;
-  title: string | null;
-  external_key: string;
-  source_key: string;
-  source_url: string | null;
-  snapshot_id: string;
-  fetched_at: string;
-  checked_at: string | null;
-  observations: ((DisclosureObservation & { attribution?: "source" }) | AnalystObservation)[];
-};
-
-function PublicPocRow({ item }: { item: PublicPocRecord }) {
-  const exp = item.observations.filter(obs => obs.kind === "exp");
-  const expStates = [...new Set(exp.map(obs => label(obs.status)))].join("、");
-  const poc = item.observations.filter(obs => obs.kind === "poc");
-  const pocStates = [...new Set(poc.map(obs => obs.status === "public" ? "已公开" : label(obs.status)))].join("、");
-  const platforms = [...new Set(item.observations.flatMap(obs => obs.reference_platforms ?? []))];
-  const locations = [...new Set(poc.map(obs => locationLabel(obs.evidence_location)))];
-  return <tr>
-    <td data-label="关联漏洞">
-      {item.native_id && <a className="ciw-id" href={`#/vulnerabilities/china/${encodeURIComponent(item.native_id)}`}>{item.native_id}</a>}
-      {item.cve_id && <div>{item.catalog_cve
-        ? <a className="ciw-id" href={`#/vulnerabilities/${encodeURIComponent(item.catalog_cve)}`}>{item.cve_id}</a>
-        : item.cve_id}</div>}
-      {item.title && <span className="ciw-cell-description">{item.title}</span>}
-      {!item.cve_id && <span className="ciw-cell-description">来源未列 CVE</span>}
-    </td>
-    <td data-label="本公告披露状态">PoC · {pocStates}<span className="ciw-cell-description">EXP · {expStates || "未见明确声明"}</span>
-      {poc.some(obs => obs.attribution !== "analyst_review") && <span className="ciw-cell-description">公告声明</span>}
-      {poc.map(obs => obs.attribution === "analyst_review" && <ReviewLink key={obs.review_id} observation={obs} />)}
-    </td>
-    <td data-label="来源公告"><AdvisoryLink source={item.source_key} url={item.source_url ?? ""} />
-      <span className="ciw-cell-description">{item.external_key}</span>
-      <PlatformReferences platforms={platforms} />
-      <a className="ciw-cell-description ciw-text-link" href={`#/source-snapshots/${encodeURIComponent(item.snapshot_id)}`}>查看来源快照</a>
-    </td>
-    <td data-label="最近核查">{item.checked_at ? time(item.checked_at) : "尚无核查时间"}
-      <span className="ciw-cell-description">{locations.join("、")}</span>
-      <span className="ciw-cell-description">采集于 {time(item.fetched_at)}</span>
-    </td>
-  </tr>;
-}
-
-export function ArtifactsView() {
-  const [term, setTerm] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const pager = useCatalogPagination();
-  const list = useData<PublicPocRecord[]>(`/public-artifacts/catalog${queryString({ q: term, ...pager.query })}`, refresh);
-
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setTerm(String(new FormData(event.currentTarget).get("q") ?? "").trim());
-    pager.setPage(1);
-  }
-
-  return <>
-    <form className="ciw-filters" onSubmit={search}>
-      <label>检索公开 PoC<input type="search" name="q" maxLength={120} placeholder="漏洞编号、公告编号或标题" /></label>
-      <Button type="submit" className="ciw-primary">查询</Button>
-    </form>
-    <DataView state={list} onRetry={() => setRefresh(n => n + 1)}>{({ data, pagination }) => <>
-      {data.length ? <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
-        <thead><tr><th scope="col">关联漏洞</th><th scope="col">本公告披露状态</th>
-          <th scope="col">来源公告</th><th scope="col">最近核查</th></tr></thead>
-        <tbody>{data.map(item =>
-          <PublicPocRow key={`${item.snapshot_id}:${item.cve_id ?? item.native_id}`} item={item} />
-        )}</tbody>
-      </table></div> : <Empty>{term ? "没有匹配的公开 PoC 记录。" : "当前公告中暂无明确的公开 PoC 记录。"}</Empty>}
-      {pagination && <CatalogPager metadata={pagination} setPage={pager.setPage} setSize={pager.setSize} name="公开 PoC 分页" />}
     </>}</DataView>
   </>;
 }

@@ -17,7 +17,8 @@ from ciw import auth
 from ciw.config import engine
 from ciw.disclosure import attach_catalog_checks, attach_disclosure, snapshot_review
 from ciw.disclosure_excerpts import get_excerpts
-from ciw.public_poc import attach_catalog_observations, attach_report_status, catalog_query
+from ciw.public_poc import (attach_catalog_observations, attach_report_status, catalog_query, grouped_sources,
+                            report_identifiers, vulnerability_catalog_query)
 from ciw.reviewed_disclosures import reviewed_observations
 from ciw.disclosure_review import get_review_coverage
 from ciw.intel_jobs import INTEL_SYNC, SYNC_KEYS, SyncInProgress, SyncUnavailable, collection_enabled, submit_sync
@@ -333,6 +334,28 @@ def public_poc_catalog(q: Search = None, number: PageNumber = None, limit: Limit
                                fields.fetched_at.desc(), fields.snapshot_id, fields.cve_id)
         attach_catalog_observations(connection, result["data"])
         return result
+
+
+@router.get("/public-artifacts/catalog/vulnerabilities", dependencies=[Depends(expensive)])
+def catalog_vulnerabilities(q: Search = None, number: PageNumber = None, limit: Limit = 25):
+    query = vulnerability_catalog_query((q or "").strip())
+    fields = query.selected_columns
+    with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+        return numbered_page(connection, query, limit, number or 1,
+                             fields.checked_at.desc().nulls_last(), fields.identifier)
+
+
+@router.get("/public-artifacts/catalog/vulnerabilities/{identifier}/sources", dependencies=[Depends(expensive)])
+def catalog_vulnerability_sources(identifier: str):
+    identifier = identifier.upper()
+    with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+        if not report_identifiers(connection, [identifier]):
+            raise HTTPException(404, "public_poc_not_found")
+        query = grouped_sources([identifier])
+        fields = query.selected_columns
+        items = rows(connection, query.order_by(fields.source_key, fields.external_key, fields.snapshot_id))
+        attach_catalog_observations(connection, items)
+        return {"data": items}
 
 
 @router.get("/public-artifacts/{artifact_id}")

@@ -565,3 +565,11 @@ button.ciw-metric { cursor: pointer; }
   .ciw-mobile-table tbody td:first-child::before { content: none; }
   .ciw-mobile-table .ciw-job { flex-wrap: wrap; }
 }
+
+.ciw-poc-sources { list-style: none; margin: 0; padding: 0; }
+.ciw-poc-sources > li { padding: .65rem .25rem; }
+.ciw-poc-sources > li + li { border-top: 1px solid var(--ciw-line); }
+.ciw-poc-statements { margin: .45rem 0; padding-inline-start: 1.25rem; }
+@media (max-width: 760px) {
+  .ciw-poc-catalog td[colspan] { display: block; }
+}

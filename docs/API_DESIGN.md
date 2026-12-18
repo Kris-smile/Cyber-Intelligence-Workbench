@@ -16,6 +16,8 @@
 | 中国版 | GET `/china/advisories`、GET `/china/advisories/{native_id}` | 检索原生编号、标题或明示的 CVE，可用 `source=cnvd` 或 `cnnvd` 筛选。详情附最近 25 条来源快照。 |
 | 中国公告核查 | GET、POST `/china/advisories/{native_id}/observations` | 读取同一公告最近 50 条观察及总数。写入需具备工作区会话、CSRF、幂等键，并提交当前快照标识、方法、结论、观察时间、环境及证据。快照变化返回 409，成功的请求支持原样重试。记录和审计事件在同一事务提交。 |
 | 公开 PoC 来源目录 | GET `/public-artifacts/catalog?q=&page=1&limit=25` | 登录后可检索漏洞编号、来源公告编号或标题。按当前来源快照与关联漏洞列出公开 PoC 证据，附来源、核查时间、其他材料状态与分页总数。 |
+| 按漏洞查看公开 PoC 来源 | GET `/public-artifacts/catalog/vulnerabilities?q=&page=1&limit=25` | 登录和查询限流同快照目录。按漏洞返回 `identifier`、标题、明示映射、详情入口编号、`public_source_count` 和 `checked_at`。总数按漏洞计，公开公告按当前快照去重。最近核查取各当前来源的本地核查或已采纳审核的最近时间，未知为 null。可按任一当前来源的编号或标题搜索。 |
+| 漏洞的全部当前公告 | GET `/public-artifacts/catalog/vulnerabilities/{identifier}/sources` | 返回该漏洞当前适用的公告快照、各自标题、公告链接、披露观察、核查与采集时间。某份公告已撤回、尚无披露声明或待核查时仍可查阅。整项已无公开 PoC 依据或编号不存在时返回 404 `public_poc_not_found`。列表与展开分两次读取，每次使用一致的数据库快照。 |
 | 公开材料 | GET `/public-artifacts`、GET `/public-artifacts/{id}`、GET `/public-artifacts/{id}/revisions` | 材料历史列表支持 `cve_id`、`disclosure_status` 和游标。详情附关联声明及修订。 |
 | 组件 | GET `/components`、GET `/components/{id}`、POST `/components`、POST `/components/{id}/aliases`、PUT `/components/{id}/watch` | 按生态、名称检索。管理员创建组件和映射。分析员可更新共享关注状态，操作写审计。 |
 | 来源 | GET `/sources`、GET `/source-snapshots/{id}`、POST `/sources/{key}/sync`、POST `/public-artifacts/observations` | 看覆盖、更新时间及快照元数据和受控摘录。管理员手动同步，返回 202。分析员提交人工披露状态观察，保存到 analyst_metadata 来源。 |

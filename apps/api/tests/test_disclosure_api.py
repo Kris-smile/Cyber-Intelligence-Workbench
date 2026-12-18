@@ -122,6 +122,16 @@ def test_confirmed_suggestion_follows_its_exact_snapshot_and_review(db, monkeypa
             entry, = data("research-library")["items"]
             assert entry["research_report_available"] is available
             assert bool(data("public-artifacts/catalog")) is available
+            grouped = data("public-artifacts/catalog/vulnerabilities")
+            assert bool(grouped) is available
+            if available:
+                assert grouped[0]["public_source_count"] == 1
+                sources = data(f"public-artifacts/catalog/vulnerabilities/{CVE}/sources")
+                reviewed_source = next(s for s in sources if s["external_key"] == origin.native_id)
+                accepted, = reviewed_source["observations"]
+                assert accepted["attribution"] == "analyst_review" and reviewed_source["checked_at"] == accepted["checked_at"]
+                assert grouped[0]["checked_at"] == max(s["checked_at"] for s in sources)
+
 
         excerpt, = data(snapshot_path)["disclosure_excerpts"]
         assert excerpt["value"] == quote
@@ -220,3 +230,56 @@ def test_public_poc_catalog_paginates_only_current_explicit_sources(db, monkeypa
         with db.begin() as conn:
             conn.execute(update(source_records).where(source_records.c.external_key == CVE).values(active=False))
         assert catalog(q=CVE)["data"] == []
+
+
+def test_catalog_groups_explicit_mappings_and_searches_all_current_advisories(db, monkeypatch):
+    def bulletin(number, status, cve_id=None, title="Same native title", updated="2099-02-01T12:00:00Z"):
+        native_id = f"CNVD-2099-{number:05}"
+        return fixture_advisory(native_id=native_id, cve_id=cve_id, title=title, source_updated_at=updated,
+                                canonical_url=f"https://www.cnvd.org.cn/flaw/show/{native_id}",
+                                disclosures=[{"kind": "poc", "status": status}])
+
+    native_a, native_b = bulletin(1, "public"), bulletin(2, "public")
+    old = bulletin(3, "public", CVE, "Superseded title")
+    changed = bulletin(3, "withdrawn", CVE, "Withdrawal update", "2099-02-02T12:00:00Z")
+    other = bulletin(4, "public", CVE, "Second current source")
+    isolated = bulletin(5, "withdrawn")
+    with db.begin() as conn:
+        china_advisory_snapshots.create(conn)
+        audit_events.create(conn)
+        import_advisories(conn, [native_a, native_b, old, changed, other, isolated])
+        claim = Claim(CVE, "public_disclosure", {"identity_key": "nvd:synthetic", "kind": "poc",
+                      "status": "public"}, "/references")
+        ingest_batch(conn, "nvd", SourceBatch((record(CVE, START, claim,
+            Claim(CVE, "title", "NVD source title", "/title")),)))
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START,
+            Claim(CVE, "title", "Catalog title", "/title")),)))
+    monkeypatch.setattr(intel_api, "engine", lambda: db)
+    monkeypatch.setattr(auth, "limit", lambda *_: None)
+    monkeypatch.setitem(workbench.dependency_overrides, auth.session, lambda: ({"id": uuid4(), "role": "analyst"}, "fixture"))
+    route = "/api/v1/public-artifacts/catalog/vulnerabilities"
+    with TestClient(workbench) as client:
+        def groups(**params):
+            response = client.get(route, params=params)
+            assert response.is_success, response.text
+            return response.json()
+
+        page1, page2 = groups(limit=2), groups(page=4, limit=2)
+        assert page2["pagination"] == {"total": 3, "total_pages": 2, "page": 2, "page_size": 2}
+        assert {g["identifier"] for g in page1["data"] + page2["data"]} == {native_a.native_id, native_b.native_id, CVE}
+        assert groups(q="Same native")["pagination"]["total"] == 2
+        for term in (CVE, changed.native_id, "Withdrawal update", "NVD source title", "Catalog title"):
+            row, = groups(q=term)["data"]
+            assert row["identifier"] == row["catalog_cve"] == CVE
+            assert row["public_source_count"] == 2 and row["title"] == "Catalog title"
+        assert groups(q="Superseded title")["data"] == []
+        details = client.get(f"{route}/{CVE}/sources").json()["data"]
+        assert len(details) == 4
+        assert {s["external_key"]: s["observations"][0]["status"] for s in details if s["observations"]} == {
+            changed.native_id: "withdrawn", other.native_id: "public", CVE: "public"}
+        assert row["checked_at"] == max(s["checked_at"] for s in details)
+        assert next(s for s in details if s["source_key"] == "nvd")["source_title"] == "NVD source title"
+        for native in (native_a, native_b):
+            single, = client.get(f"{route}/{native.native_id}/sources").json()["data"]
+            assert single["native_id"] == native.native_id and single["cve_id"] is None
+        assert client.get(f"{route}/{isolated.native_id}/sources").status_code == 404

@@ -1,18 +1,20 @@
 """Current public PoC statements indexed by reporting snapshot and vulnerability."""
 from collections import defaultdict
 
-from sqlalchemy import case, exists, func, or_, select, union
+from sqlalchemy import Text, case, exists, func, or_, select, union
+from sqlalchemy.dialects.postgresql import array
 
 from ciw.ai_schema import ai_reviews, ai_runs
-from ciw.schema import jobs
 from ciw.china_evidence import bulletin_observations
 from ciw.china_schema import china_advisory_snapshots
-from ciw.disclosure import advisory_url, claim_observation, linked_disclosures
-from ciw.disclosure_review import BULLETIN_SOURCES
+from ciw.disclosure import advisory_snapshot_pairs, advisory_url, claim_observation, linked_disclosures
+from ciw.disclosure_review import BULLETIN_SOURCES, REVIEW_SOURCES
+from ciw.intel_store import PARSER_VERSION
 from ciw.intel_schema import (
-    data_sources, disclosure_snapshot_reviews, source_records, source_snapshots, vulnerabilities, vulnerability_revisions,
+    data_sources, disclosure_snapshot_reviews, intelligence_claims, source_records, source_snapshots, vulnerabilities, vulnerability_revisions,
 )
 from ciw.reviewed_disclosures import accepted_disclosure_reviews, reviewed_observations
+from ciw.schema import jobs
 
 
 def current_public_poc_sources():
@@ -74,13 +76,12 @@ def attach_report_status(connection, entry):
         entry["pending_report_review"] = dict(pending)
 
 
-def catalog_query(term):
-    pairs = current_public_poc_sources()
+def source_rows_query(pairs):
     snap, record, source = source_snapshots.c, source_records.c, data_sources.c
     china, vuln, rev = china_advisory_snapshots.c, vulnerabilities.c, vulnerability_revisions.c
     checks = disclosure_snapshot_reviews.c
     title = func.coalesce(china.title, rev.title)
-    query = select(
+    return select(
         pairs.c.cve_id, pairs.c.snapshot_id, vuln.cve_id.label("catalog_cve"), title.label("title"),
         source.key.label("source_key"), record.external_key, china.disclosures,
         func.coalesce(snap.response_meta["canonical_url"].astext, record.canonical_url).label("canonical_url"),
@@ -93,10 +94,58 @@ def catalog_query(term):
         .outerjoin(vulnerability_revisions, rev.id == vuln.current_revision_id)
         .outerjoin(disclosure_snapshot_reviews, checks.snapshot_id == snap.id)
     )
+
+
+def catalog_query(term):
+    query = source_rows_query(current_public_poc_sources())
+    fields = query.selected_columns
     if term:
         query = query.where(or_(*(col.icontains(term, autoescape=True) for col in (
-            pairs.c.cve_id, record.external_key, title, source.key))))
+            fields.cve_id, fields.external_key, fields.title, fields.source_key))))
     return query
+
+
+def grouped_sources(identifiers):
+    pairs = advisory_snapshot_pairs(identifiers)
+    query = source_rows_query(pairs).where(source_records.c.active,
+        source_records.c.current_snapshot_id == pairs.c.snapshot_id, data_sources.c.key.in_(REVIEW_SOURCES))
+    # Use the title of this advisory for a title search, even if a different source supplies the CVE title.
+    claim = intelligence_claims.c
+    # An empty PostgreSQL text path extracts the root JSON string without quotes.
+    title_value = claim.value.op("#>>", return_type=Text)(array([], type_=Text))
+    local_title = select(title_value).where(claim.snapshot_id == pairs.c.snapshot_id,
+        claim.vulnerability_id == vulnerabilities.c.id, claim.field == "title",
+        claim.parser_version == PARSER_VERSION, claim.action != "retract"
+    ).order_by(claim.claim_key).limit(1).correlate(pairs, vulnerabilities)
+    identifier = func.coalesce(pairs.c.cve_id, source_records.c.external_key)
+    return query.add_columns(identifier.label("identifier"), vulnerability_revisions.c.title.label("catalog_title"),
+        func.coalesce(china_advisory_snapshots.c.title, local_title.scalar_subquery()).label("source_title"))
+
+
+def vulnerability_catalog_query(term):
+    eligible = current_public_poc_sources()
+    counts = select(eligible.c.identifier, func.count().label("public_source_count")).group_by(
+        eligible.c.identifier).cte("eligible_counts")
+    sources = grouped_sources(select(counts.c.identifier)).subquery()
+    accepted = accepted_disclosure_reviews()
+    review_times = select(accepted.c.snapshot_id, func.max(accepted.c.created_at).label("latest")).group_by(
+        accepted.c.snapshot_id).subquery()
+    src = sources.c
+    checked_at = func.max(func.greatest(src.checked_at, review_times.c.latest))
+    # Prefer the CVE catalog title; without a catalog revision use a stable bulletin title.
+    title = func.coalesce(func.max(src.catalog_title), func.min(src.source_title))
+    query = select(src.identifier, func.max(src.cve_id).label("cve_id"), func.max(src.catalog_cve).label("catalog_cve"),
+        func.min(src.external_key).filter(src.source_key.in_(BULLETIN_SOURCES)).label("native_id"),
+        title.label("title"), counts.c.public_source_count, checked_at.label("checked_at")
+    ).select_from(sources.join(counts, counts.c.identifier == src.identifier)
+        .outerjoin(review_times, review_times.c.snapshot_id == src.snapshot_id)
+    ).group_by(src.identifier, counts.c.public_source_count)
+    if term:
+        # Match any current source before paging while retaining counts for the whole group.
+        searchable = (src.identifier, src.external_key, src.source_title, src.catalog_title, src.source_key)
+        matches = or_(*(column.icontains(term, autoescape=True) for column in searchable))
+        query = query.having(func.bool_or(matches))
+    return select(query.subquery())
 
 
 def attach_catalog_observations(connection, items):

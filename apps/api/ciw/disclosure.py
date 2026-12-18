@@ -111,6 +111,28 @@ def snapshot_review(connection, snapshot_id, source_key):
             "observations": observations}
 
 
+def advisory_snapshot_pairs(identifiers):
+    """Resolve explicit CVE/record associations, including bulletins without material statements."""
+    v, c = vulnerabilities.c, intelligence_claims.c
+    # A source may make only a range or a disclosure claim, with no direct CVE field.
+    def association(tables):
+        return select(v.cve_id, c.snapshot_id).select_from(tables).where(v.cve_id.in_(identifiers))
+
+    china = china_advisory_snapshots.c
+    return union(
+        association(vulnerabilities.join(intelligence_claims, v.id == c.vulnerability_id)),
+        association(vulnerabilities.join(affected_ranges).join(intelligence_claims, affected_ranges.c.id == c.affected_range_id)),
+        association(vulnerabilities.join(vulnerability_artifacts).join(intelligence_claims,
+                    vulnerability_artifacts.c.id == c.vulnerability_artifact_id)),
+        select(china.cve_id, china.snapshot_id).select_from(china_advisory_snapshots.join(source_snapshots)
+               .join(source_records, source_records.c.id == source_snapshots.c.record_id)).where(
+                   func.coalesce(china.cve_id, source_records.c.external_key).in_(identifiers)),
+        select(source_records.c.external_key, source_records.c.current_snapshot_id).select_from(
+            source_records.join(data_sources)).where(data_sources.c.key == "cve_program", source_records.c.active,
+                                                      source_records.c.external_key.in_(identifiers)),
+    ).subquery()
+
+
 def attach_catalog_checks(connection, entries, *, with_source=False):
     """Count applicable current bulletins, even when they had no material statement."""
     by_cve = {entry["cve_id"]: entry for entry in entries}
@@ -118,20 +140,8 @@ def attach_catalog_checks(connection, entries, *, with_source=False):
         entry["disclosure_check"] = {"total": 0, "reviewed": 0, "references_checked": 0}
     if not by_cve:
         return
-    v, c = vulnerabilities.c, intelligence_claims.c
+    related = advisory_snapshot_pairs(by_cve)
     snapshots = source_snapshots.c
-    # A source may make only a range or a disclosure claim, with no direct CVE field.
-    def association(tables):
-        return select(v.cve_id, c.snapshot_id).select_from(tables).where(v.cve_id.in_(by_cve))
-
-    china = china_advisory_snapshots.c
-    related = union(
-        association(vulnerabilities.join(intelligence_claims, v.id == c.vulnerability_id)),
-        association(vulnerabilities.join(affected_ranges).join(intelligence_claims, affected_ranges.c.id == c.affected_range_id)),
-        association(vulnerabilities.join(vulnerability_artifacts).join(intelligence_claims,
-                    vulnerability_artifacts.c.id == c.vulnerability_artifact_id)),
-        select(china.cve_id, china.snapshot_id).where(china.cve_id.in_(by_cve)),
-    ).subquery()
     current = related.join(source_snapshots, snapshots.id == related.c.snapshot_id).join(
         source_records, source_records.c.current_snapshot_id == snapshots.id).join(data_sources).outerjoin(
         disclosure_snapshot_reviews, disclosure_snapshot_reviews.c.snapshot_id == snapshots.id)
