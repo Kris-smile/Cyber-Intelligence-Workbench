@@ -10,6 +10,7 @@ from ciw.china_import import ChinaSource
 from ciw.china_schema import china_advisory_snapshots
 from ciw.config import engine
 from ciw.disclosure import attach_catalog_checks, attach_disclosure, attach_review_times, disclosure_by_cve
+from ciw.disclosure_review import review_is_current
 from ciw.intel_api import Cursor, Limit, PageNumber, Search, catalog_page, expensive, one, rows
 from ciw.intel_schema import disclosure_snapshot_reviews, data_sources, source_records, source_snapshots
 from ciw.public_poc import attach_report_status
@@ -38,7 +39,8 @@ def include_evidence(connection, entries, *, international):
     ids = {item["cve_id"] for item in entries if item["cve_id"]} if international else set()
     by_cve = disclosure_by_cve(connection, ids)
     checked = set(connection.scalars(select(disclosure_snapshot_reviews.c.snapshot_id).where(
-        disclosure_snapshot_reviews.c.snapshot_id.in_([item["snapshot_id"] for item in entries])
+        disclosure_snapshot_reviews.c.snapshot_id.in_([item["snapshot_id"] for item in entries]),
+        review_is_current(disclosure_snapshot_reviews.c.review_version),
     ))) if entries else set()
     for entry in entries:
         entry["disclosure_check"] = {"total": 1, "reviewed": int(entry["snapshot_id"] in checked), "references_checked": 0}

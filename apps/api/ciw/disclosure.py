@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from ciw.china_evidence import bulletin_observations, china_disclosure_by_cve
 from ciw.china_schema import china_advisory_snapshots
 from ciw.reviewed_disclosures import reviewed_observations
-from ciw.disclosure_review import REVIEW_SOURCES
+from ciw.disclosure_review import REVIEW_SOURCES, review_is_current
 from ciw.intel_store import PARSER_VERSION
 from ciw.intel_schema import (
     affected_ranges,
@@ -107,7 +107,8 @@ def snapshot_review(connection, snapshot_id, source_key):
         observations = bulletin_observations(connection.execute(
             select(fields.disclosures).where(fields.snapshot_id == snapshot_id),
         ).scalar_one())
-    return {"parser_version": str(review.review_version), "checked_at": review.reviewed_at,
+    return {"parser_version": str(review.review_version), "requires_recheck": not review_is_current(review.review_version),
+            "checked_at": review.reviewed_at,
             "observations": observations}
 
 
@@ -145,7 +146,7 @@ def attach_catalog_checks(connection, entries, *, with_source=False):
     current = related.join(source_snapshots, snapshots.id == related.c.snapshot_id).join(
         source_records, source_records.c.current_snapshot_id == snapshots.id).join(data_sources).outerjoin(
         disclosure_snapshot_reviews, disclosure_snapshot_reviews.c.snapshot_id == snapshots.id)
-    columns = [related.c.cve_id, func.count(), func.count(disclosure_snapshot_reviews.c.snapshot_id),
+    columns = [related.c.cve_id, func.count(), func.count().filter(review_is_current(disclosure_snapshot_reviews.c.review_version)),
         func.count().filter(snapshots.response_meta["reference_reviewed"].as_boolean().is_(True))
     ]
     if with_source:

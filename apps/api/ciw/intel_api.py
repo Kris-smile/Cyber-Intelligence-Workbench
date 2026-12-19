@@ -20,7 +20,7 @@ from ciw.disclosure_excerpts import get_excerpts
 from ciw.public_poc import (attach_catalog_observations, attach_report_status, catalog_query, grouped_sources,
                             report_identifiers, vulnerability_catalog_query)
 from ciw.reviewed_disclosures import reviewed_observations
-from ciw.disclosure_review import get_review_coverage
+from ciw.disclosure_review import REVIEW_SOURCES, get_review_coverage, review_snapshot_query
 from ciw.intel_jobs import INTEL_SYNC, SYNC_KEYS, SyncInProgress, SyncUnavailable, collection_enabled, submit_sync
 from ciw.intel_schema import (
     affected_ranges, artifact_revisions, component_aliases, component_watches, components,
@@ -403,9 +403,23 @@ def disclosure_review_coverage():
     with engine().connect() as connection:
         coverage = get_review_coverage(connection)
         return {"data": [{"source_key": key, "total_snapshots": row["total_snapshots"],
-                          "reviewed_snapshots": row["reviewed_snapshots"],
+                          "reviewed_snapshots": row["reviewed_snapshots"], "with_evidence": row["with_evidence"],
+                          "pending_snapshots": row["total_snapshots"] - row["reviewed_snapshots"],
+                          "without_evidence": row["reviewed_snapshots"] - row["with_evidence"],
                           "last_reviewed_at": row["last_reviewed_at"], "parser_version": str(row["review_version"])}
                          for key, row in coverage.items()]}
+
+
+@router.get("/disclosure-reviews/snapshots", dependencies=[Depends(expensive)])
+def review_snapshots(source: str | None = None,
+                     status: Literal["all", "pending", "with_evidence", "without_evidence"] = "pending",
+                     number: PageNumber = None, limit: Limit = 25):
+    if source is not None and source not in REVIEW_SOURCES:
+        raise HTTPException(422, "unsupported_review_source")
+    query = review_snapshot_query(status, source)
+    fields = query.selected_columns
+    with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+        return numbered_page(connection, query, limit, number or 1, fields.fetched_at.desc(), fields.snapshot_id)
 
 
 @router.post("/sources/{source_key}/sync", status_code=202)

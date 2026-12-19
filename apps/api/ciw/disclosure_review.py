@@ -3,7 +3,7 @@
 import argparse
 import json
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, case, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ciw.china_schema import china_advisory_snapshots
@@ -56,13 +56,37 @@ def review_snapshot(connection, snapshot_id, source_key):
     return _write_reviews(connection, [snapshot_id], source_key)
 
 
+def review_is_current(version):
+    return version >= REVIEW_VERSION
+
+
+def review_snapshot_query(status, source_key):
+    r, s, record, src = disclosure_snapshot_reviews.c, source_snapshots.c, source_records.c, data_sources.c
+    current = review_is_current(r.review_version)
+    classification = case((current & (r.evidence_count > 0), "with_evidence"),
+                          (current, "without_evidence"), else_="pending")
+    joins = (source_snapshots.join(source_records, record.id == s.record_id)
+             .join(data_sources, src.id == record.source_id)
+             .outerjoin(disclosure_snapshot_reviews, r.snapshot_id == s.id))
+    query = select(s.id.label("snapshot_id"), src.key.label("source_key"), record.external_key, s.fetched_at,
+                   func.coalesce(record.active & (record.current_snapshot_id == s.id), False).label("is_current"),
+                   classification.label("status"), r.review_version, r.reviewed_at.label("checked_at"),
+                   case((current, r.evidence_count)).label("evidence_count")).select_from(joins).where(
+                       src.key.in_(REVIEW_SOURCES))
+    if source_key:
+        query = query.where(src.key == source_key)
+    if status != "all":
+        query = query.where(classification == status)
+    return query
+
+
 def get_review_coverage(connection):
     """Return all-snapshot coverage for each supported source, including empty catalogues."""
     reviews = disclosure_snapshot_reviews.c
     joins = data_sources.outerjoin(source_records, source_records.c.source_id == data_sources.c.id).outerjoin(
         source_snapshots, source_snapshots.c.record_id == source_records.c.id,
     ).outerjoin(disclosure_snapshot_reviews, and_(
-        reviews.snapshot_id == source_snapshots.c.id, reviews.review_version >= REVIEW_VERSION,
+        reviews.snapshot_id == source_snapshots.c.id, review_is_current(reviews.review_version),
     ))
     results = {
         key: {"total_snapshots": 0, "reviewed_snapshots": 0, "with_evidence": 0,
@@ -91,7 +115,7 @@ def backfill_batch(connection, batch_size=100, source_key=None):
     )
     query = select(source_snapshots.c.id, data_sources.c.key).select_from(snapshots).where(
         data_sources.c.key.in_([source_key] if source_key else REVIEW_SOURCES),
-        ~exists().where(reviews.snapshot_id == source_snapshots.c.id, reviews.review_version >= REVIEW_VERSION),
+        ~exists().where(reviews.snapshot_id == source_snapshots.c.id, review_is_current(reviews.review_version)),
     ).order_by(source_snapshots.c.id).limit(batch_size)
     by_source = {key: [] for key in REVIEW_SOURCES}
     for snapshot_id, key in connection.execute(query):

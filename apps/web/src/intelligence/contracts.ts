@@ -33,6 +33,7 @@ export type Snapshot = {
   analyst_observations?: AnalystObservation[];
   reference_reviewed?: boolean | null;
   disclosure_review?: {
+    requires_recheck?: boolean;
     parser_version: string;
     checked_at: string;
     observations: DisclosureObservation[];
@@ -107,6 +108,9 @@ export type DisclosureReviewCoverage = {
   source_key: string;
   total_snapshots: number;
   reviewed_snapshots: number;
+  with_evidence: number;
+  without_evidence: number;
+  pending_snapshots: number;
   last_reviewed_at: string | null;
   parser_version: string;
 };

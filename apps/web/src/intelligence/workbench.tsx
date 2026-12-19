@@ -6,6 +6,8 @@ import { ComponentHotspots, ComponentsView, VulnerabilitiesView } from "./catalo
 import { DashboardView } from "./dashboard";
 import { ArtifactView, ComponentView, SnapshotView, VulnerabilityView } from "./details";
 import { Empty } from "./shared";
+import { ReviewSnapshots } from "./review-snapshots";
+import { readReviewLocation, reviewHref } from "./review-location";
 import { SourcesView } from "./sources";
 
 import { AnalysisDetail, AnalysisView } from "./analysis";
@@ -55,6 +57,7 @@ function location(): Route {
     }
     if (parts.length > 1) return { section: "missing" };
     const id = parts[0] ? decodeURIComponent(parts[0]) : undefined;
+    if (section === "sources" && id === "reviews") return { section, id, query };
     if (section === "source-snapshots" && id) return { section: "sources", id, snapshot: true, query };
     if (!Object.hasOwn(sections, section)) return { section: "missing" };
     if (id && ["dashboard", "sources", "trends", "settings"].includes(section)) return { section: "missing" };
@@ -79,6 +82,7 @@ export function Workbench({ session, pending, error, onLogout }: {
 
   const heading = route.section === "missing" ? "页面未找到"
     : route.snapshot ? "来源快照"
+    : route.section === "sources" && route.id === "reviews" ? "披露核查快照"
     : route.id && route.section === "vulnerabilities" ? route.id
     : route.id && route.section === "components" ? (route.id === "hotspots" ? "组件热点排行" : "组件详情")
     : route.id && route.section === "public-artifacts" ? "公开材料详情"
@@ -88,8 +92,18 @@ export function Workbench({ session, pending, error, onLogout }: {
     : route.id && route.section === "research-tasks" ? (route.id === "library" ? "研究知识库" : "研究任务详情")
     : sections[route.section];
 
-  const catalogReturn = route.section !== "missing" && route.snapshot &&
-    new URLSearchParams(route.query).get("from") === "public-artifacts";
+  let parentHref = route.section !== "missing" && route.china ? "#/vulnerabilities/china" : `#/${route.section}`;
+  let parentLabel = route.section === "missing" ? "" : sections[route.section];
+  if (route.section === "sources" && route.snapshot) {
+    const from = new URLSearchParams(route.query).get("from");
+    if (from === "public-artifacts") {
+      parentHref = catalogHref(readCatalogLocation(route.query ?? ""));
+      parentLabel = sections["public-artifacts"];
+    } else if (from === "disclosure-reviews") {
+      parentHref = reviewHref(readReviewLocation(route.query ?? ""));
+      parentLabel = "披露核查快照";
+    }
+  }
   return (
     <div className="ciw-console">
       <header className="ciw-header">
@@ -110,7 +124,7 @@ export function Workbench({ session, pending, error, onLogout }: {
       </aside>
       <main className="ciw-content">
         {route.section !== "missing" && route.id && (
-          <a href={catalogReturn ? catalogHref(readCatalogLocation(route.query ?? "")) : route.china ? "#/vulnerabilities/china" : `#/${route.section}`} className="ciw-crumb"><span aria-hidden="true">←</span> {catalogReturn ? sections["public-artifacts"] : sections[route.section]}</a>
+          <a href={parentHref} className="ciw-crumb"><span aria-hidden="true">←</span> {parentLabel}</a>
         )}
         <h1>{heading}</h1>
         {error && <p role="alert" className="ciw-empty">{error}</p>}
@@ -150,7 +164,7 @@ export function Workbench({ session, pending, error, onLogout }: {
         {route.section === "public-artifacts" && (route.id
           ? <ArtifactView key={route.id} id={route.id} />
           : <ArtifactsView query={route.query ?? ""} />)}
-        {route.section === "sources" && (route.id
+        {route.section === "sources" && (route.id === "reviews" && !route.snapshot ? <ReviewSnapshots query={route.query ?? ""} /> : route.id
           ? <SnapshotView key={route.id} id={route.id} session={session} />
           : <SourcesView session={session} />)}
         {route.section === "missing" && <Empty><a className="ciw-text-link" href="#/dashboard">返回工作台</a></Empty>}

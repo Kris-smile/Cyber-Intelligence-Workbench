@@ -5,6 +5,7 @@ import type { Session } from "../api";
 import { ReportDisclosure, PlatformReferences, ReviewLink, locationLabel, observationLabel, upstreamTimeLabel } from "./editions";
 import { DisclosureSubmission } from "./disclosure-suggestion";
 import { DocumentActions } from "./document-preview";
+import { reviewSources } from "./review-location";
 import { Button } from "../components/button";
 import { ArtifactTable, VulnerabilityTable, componentName } from "./catalogs";
 import type {
@@ -271,9 +272,10 @@ export function SnapshotView({ id, session }: { id: string; session: Session }) 
 
 function SnapshotReview({ snapshot }: { snapshot: Snapshot }) {
   const review = snapshot.disclosure_review;
-  if (!review && !["cve_program", "cnvd", "cnnvd", "nvd", "github_advisory", "osv"].includes(snapshot.source_key)) return null;
+  if (!review && !reviewSources.includes(snapshot.source_key)) return null;
   return <Section title="快照披露核查">
     {review ? <>
+      {review.requires_recheck && <p>此快照待新版解析器复核，下方为上次核查的记录。</p>}
       <Definition values={[["本地核查时间", time(review.checked_at)], ["解析器版本", review.parser_version],
         ["核查范围", snapshot.reference_reviewed ? "已检查公告引用栏目" : "已存披露声明"]]} />
       {review.observations.length ? <div className="ciw-table-wrap"><table className="ciw-table">

@@ -36,7 +36,21 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
         break;
       case "/api/v1/disclosure-reviews/coverage":
         await route.fulfill({ json: { data: [{ source_key: source.key, reviewed_snapshots: 4,
-          total_snapshots: 7, last_reviewed_at: windowEnd, parser_version: "fixture-v1" }] } });
+          total_snapshots: 7, pending_snapshots: 3, with_evidence: 1, without_evidence: 3,
+          last_reviewed_at: windowEnd, parser_version: "fixture-v1" }] } });
+        break;
+      case "/api/v1/disclosure-reviews/snapshots":
+        expect(url.searchParams.get("source")).toBe(source.key);
+        expect(url.searchParams.get("status")).toBe("pending");
+        await route.fulfill({ json: { data: [1, 2, 3].map(n => ({
+          source_key: source.key, external_key: `fixture-advisory-${n}`, snapshot_id: `fixture-snapshot-${n}`,
+          fetched_at: windowEnd, is_current: true, status: "pending", review_version: null,
+          checked_at: null, evidence_count: null,
+        })), pagination: { page: 1, total_pages: 1, total: 3, page_size: 25 } } });
+        break;
+      case "/api/v1/source-snapshots/fixture-snapshot-1":
+        await route.fulfill({ json: { data: { id: "fixture-snapshot-1", external_key: "fixture-advisory-1",
+          source_key: source.key, fetched_at: windowEnd, disclosure_review: null } } });
         break;
       case "/api/v1/sources/cve_program/sync":
         expect(route.request().method()).toBe("POST");
@@ -65,7 +79,14 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
   await expect(page.getByRole("heading", { name: "本地披露核查覆盖" })).toBeVisible();
   const coverage = page.getByRole("row").filter({ hasText: "fixture-v1" });
   await expect(coverage).toContainText("4 / 7");
-  await expect(coverage).toContainText("待核查 3 份");
+  await coverage.getByRole("link", { name: /待核查 3 份/ }).click();
+  await expect(page.getByRole("navigation", { name: "核查快照分页" })).toContainText("共 3 份快照");
+  await page.getByRole("link", { name: "查看 fixture-advisory-1 的当前快照" }).click();
+  await expect(page.getByRole("heading", { name: "快照披露核查" })).toBeVisible();
+  await page.getByRole("link", { name: "披露核查快照" }).click();
+  await expect(page.getByLabel("公告来源")).toHaveValue(source.key);
+  await expect(page.getByLabel("核查状态")).toHaveValue("pending");
+  await page.locator("main").getByRole("link", { name: "自动化工作流" }).click();
   await page.getByRole("button", { name: "立即同步" }).click();
   await expect(page.getByRole("status")).toContainText("同步完成");
 

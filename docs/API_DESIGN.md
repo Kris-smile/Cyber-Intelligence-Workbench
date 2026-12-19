@@ -23,6 +23,7 @@
 | 组件 | GET `/components`、GET `/components/{id}`、POST `/components`、POST `/components/{id}/aliases`、PUT `/components/{id}/watch` | 按生态、名称检索。管理员创建组件和映射。分析员可更新共享关注状态，操作写审计。 |
 | 来源 | GET `/sources`、GET `/source-snapshots/{id}`、POST `/sources/{key}/sync`、POST `/public-artifacts/observations` | 看覆盖、更新时间及快照元数据和受控摘录。管理员手动同步，返回 202。分析员提交人工披露状态观察，保存到 analyst_metadata 来源。 |
 | 本地披露核查 | GET `/disclosure-reviews/coverage` | 已登录工作区成员可读，使用昂贵查询限额。按适用来源返回本地快照核查覆盖。 |
+| 核查快照列表 | GET `/disclosure-reviews/snapshots` | 同一读取权限与限额。按来源、核查状态分页，返回公告编号、快照 ID、当前或历史版本、采集和核查时间。 |
 | 模型分析 | GET `/model-profiles`、POST `/ai-runs`、GET `/ai-runs`、GET `/ai-runs/{id}`、POST `/ai-runs/{id}/reviews` | 模型配置读接口返回可用标识和版本。提交目标修订及证据，返回 202。查看运行与审阅历史，追加审阅结论。 |
 | 研究记录 | GET、POST `/research-tasks`，GET、PATCH `/research-tasks/{id}`，GET、POST `/research-tasks/{id}/results` | 更新任务要求锁版本。添加更正结果时提供 `supersedes_id`。 |
 | 趋势 | GET `/trends` | 输入 `from`、`to`、`timezone`、`bucket`、`metric`，可选 `ecosystem`、`component_id`、`severity`。指标为 `new_cves` 或 `updated_cves`。 |
@@ -68,7 +69,9 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 
 `/source-snapshots/{id}` 的 `disclosure_review` 包含字符串型 `parser_version`、`checked_at` 和该快照的 `observations[]`，每项包括类型、状态、位置，以及有依据时的引用平台 `reference_platforms`。空数组表示已检查且该快照没有披露声明，null 表示尚无核查记录。支持来源为 CVE Program、NVD、GitHub Advisory、OSV、CNVD、CNNVD。漏洞列表与详情的 `disclosure_check` 提供适用公告数、已核查数、已检查引用栏目数；中国版按该公告快照统计。中国公告的历史只展示当次快照的原生证据。
 
-`/disclosure-reviews/coverage` 的 `data[]` 每个适用来源一行，含 `source_key`、`reviewed_snapshots`、`total_snapshots`、`last_reviewed_at`、`parser_version`。总数包括本地已保存的历史快照。分子统计已达到当前核查规则版本的快照。空来源的两个计数为零，最近核查时间为 null。
+`/disclosure-reviews/coverage` 的 `data[]` 按来源返回，`total_snapshots` 包括已保存的历史快照。`reviewed_snapshots` 是达到当前核查规则版本的快照数，等于 `with_evidence` 和 `without_evidence` 之和。`pending_snapshots` 包括从未核查和规则版本落后的快照。各行带有 `source_key`、`parser_version` 和最近一次达到该版本的 `last_reviewed_at`。空来源的计数均为零，时间为 null。
+
+`/disclosure-reviews/snapshots` 支持可选的 `source`、`status`（默认 `pending`，另支持 `with_evidence`、`without_evidence`、`all`）、`page` 和 `limit`。列表沿用覆盖页的统计范围，按采集时间降序排列，以快照 ID 稳定排序。响应含 `data[]` 和 `pagination`。旧版核查保留 `review_version` 与 `checked_at`，待核查项的 `evidence_count` 为 null。快照详情的 `disclosure_review.requires_recheck` 指明上次核查是否使用旧版规则。
 
 ## 公告摘录与人工审核
 

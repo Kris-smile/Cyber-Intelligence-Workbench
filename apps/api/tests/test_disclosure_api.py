@@ -287,3 +287,66 @@ def test_catalog_groups_explicit_mappings_and_searches_all_current_advisories(db
             single, = client.get(f"{route}/{native.native_id}/sources").json()["data"]
             assert single["native_id"] == native.native_id and single["cve_id"] is None
         assert client.get(f"{route}/{isolated.native_id}/sources").status_code == 404
+
+
+def test_snapshot_filter_matches_coverage_including_previous_versions(db, monkeypatch):
+    from ciw import disclosure_review
+
+    path = "/api/v1/disclosure-reviews/snapshots"
+    reviews = disclosure_snapshot_reviews.c
+    with db.begin() as conn:
+        china_advisory_snapshots.create(conn)
+        audit_events.create(conn)
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START,
+            Claim(CVE, "title", "Earlier title", "/title")),)))
+        old = conn.scalar(select(source_records.c.current_snapshot_id).where(source_records.c.external_key == CVE))
+        ingest_batch(conn, "cve_program", SourceBatch((record(CVE, START + timedelta(days=1),
+            Claim(CVE, "title", "Current title", "/title")),)))
+        current = conn.scalar(select(source_records.c.current_snapshot_id).where(source_records.c.external_key == CVE))
+        conn.execute(delete(disclosure_snapshot_reviews).where(reviews.snapshot_id == current))
+        monkeypatch.setattr(disclosure_review, "REVIEW_VERSION", 2)
+        import_advisories(conn, [fixture_advisory(disclosures=[{"kind": "unknown", "status": "reported"}])])
+        ingest_batch(conn, "nvd", SourceBatch((record(CVE, START, Claim(CVE, "title", "NVD title", "/title")),)))
+        ingest_batch(conn, "cisa_kev", SourceBatch((record("__catalog__", START),), complete=True))
+    monkeypatch.setattr(intel_api, "engine", lambda: db)
+    monkeypatch.setattr(auth, "limit", lambda *_: None)
+    with TestClient(workbench) as client:
+        assert client.get(path).status_code == 401
+        monkeypatch.setitem(workbench.dependency_overrides, auth.session, lambda: ({"role": "analyst", "id": "fixture"}, "fixture"))
+
+        def read(**params):
+            reply = client.get(path, params=params)
+            assert reply.status_code == 200, reply.text
+            return reply.json()
+
+        coverage = client.get("/api/v1/disclosure-reviews/coverage").json()["data"]
+        for row in coverage:
+            for status, field in (("pending", "pending_snapshots"), ("with_evidence", "with_evidence"),
+                                  ("without_evidence", "without_evidence"), ("all", "total_snapshots")):
+                assert read(source=row["source_key"], status=status)["pagination"]["total"] == row[field]
+            assert row["with_evidence"] + row["without_evidence"] == row["reviewed_snapshots"]
+        assert read(status="all")["pagination"]["total"] == 4
+        assert read(status="with_evidence")["data"][0]["evidence_count"] == 1
+        assert read(status="without_evidence")["data"][0]["evidence_count"] == 0
+        page_one, page_two = read(limit=1), read(limit=1, page=3)
+        assert page_two["pagination"] == {"total": 2, "total_pages": 2, "page": 2, "page_size": 1}
+        by_id = {r["snapshot_id"]: r for r in page_one["data"] + page_two["data"]}
+        assert by_id[str(old)]["review_version"] == 1 and by_id[str(old)]["checked_at"]
+        assert by_id[str(old)]["evidence_count"] is None and not by_id[str(old)]["is_current"]
+        assert by_id[str(current)]["checked_at"] is None and by_id[str(current)]["is_current"]
+        detail = client.get(f"/api/v1/source-snapshots/{old}").json()["data"]
+        assert detail["disclosure_review"]["requires_recheck"]
+        assert read(source="osv")["pagination"]["total"] == 0
+        assert client.get(path, params={"source": "epss"}).status_code == 422
+        assert client.get(path, params={"status": "unrecognized"}).status_code == 422
+        with db.begin() as conn:
+            assert backfill_batch(conn, 1, "cve_program") == (1, 1)
+        assert read(source="cve_program")["pagination"]["total"] == 1
+        assert read(source="cve_program", status="without_evidence")["pagination"]["total"] == 1
+        monkeypatch.setattr(disclosure_review, "REVIEW_VERSION", 3)
+        monkeypatch.setattr(china_api, "engine", lambda: db)
+        assert read(status="pending")["pagination"]["total"] == 4
+        cve = client.get("/api/v1/vulnerabilities", params={"q": CVE}).json()["data"][0]
+        native = client.get("/api/v1/china/advisories").json()["data"][0]
+        assert cve["disclosure_check"]["total"] == 2 and cve["disclosure_check"]["reviewed"] == 0
+        assert native["disclosure_check"]["total"] == 1 and native["disclosure_check"]["reviewed"] == 0

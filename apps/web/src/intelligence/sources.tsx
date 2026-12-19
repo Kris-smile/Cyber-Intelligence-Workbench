@@ -4,6 +4,7 @@ import { ApiError, request } from "../api";
 import type { Session } from "../api";
 import { Button } from "../components/button";
 import type { DisclosureReviewCoverage, Job, Source } from "./contracts";
+import { reviewHref, reviewLabels, type ReviewStatus } from "./review-location";
 import { Badge, DataView, Empty, ErrorNotice, Section, time, useData } from "./shared";
 
 export const sourceNames: Record<string, string> = {
@@ -91,22 +92,36 @@ export function SourcesView({ session }: { session: Session }) {
       </DataView>
     </Section>
     <Section title="本地披露核查覆盖">
-      <DataView state={reviews} onRetry={() => setRefresh((previous) => previous + 1)}>
+      <p className="ciw-reading">每份当前或历史快照单独计数。点击数量可查看对应公告。</p>
+      <a className="ciw-text-link" href={reviewHref({ status: "pending", source: "", page: 1, limit: 25 })}>查看全部待核查快照</a>
+      <DataView state={reviews} onRetry={() => setRefresh(n => n + 1)}>
         {({ data }) => data.length ? <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
-          <thead><tr><th scope="col">来源</th><th scope="col">已核查 / 总快照</th>
-            <th scope="col">最近本地核查</th><th scope="col">解析器版本</th></tr></thead>
-          <tbody>{data.map((row) => <tr key={row.source_key}>
+          <thead><tr><th scope="col">来源</th><th scope="col">已核查 / 总快照</th><th scope="col">待核查</th>
+            <th scope="col">有披露声明</th><th scope="col">未见披露声明</th><th scope="col">最近本版核查</th></tr></thead>
+          <tbody>{data.map(row => <tr key={row.source_key}>
             <td data-label="来源">{sourceNames[row.source_key] ?? row.source_key}</td>
-            <td data-label="已核查 / 总快照">{row.total_snapshots ? <>{row.reviewed_snapshots.toLocaleString("zh-CN")} / {row.total_snapshots.toLocaleString("zh-CN")}
-              <span className="ciw-cell-description">待核查 {Math.max(0, row.total_snapshots - row.reviewed_snapshots).toLocaleString("zh-CN")} 份</span>
-            </> : "尚无公告快照"}</td>
-            <td data-label="最近本地核查">{row.last_reviewed_at ? time(row.last_reviewed_at) : "尚无核查记录"}</td>
-            <td data-label="解析器版本">{row.parser_version}</td>
+            <td data-label="已核查 / 总快照">{row.total_snapshots
+              ? <>{row.reviewed_snapshots.toLocaleString("zh-CN")} / <a className="ciw-text-link" href={reviewHref({ source: row.source_key, status: "all", page: 1, limit: 25 })}
+                aria-label={`查看 ${sourceNames[row.source_key]} 全部 ${row.total_snapshots} 份快照`}>
+                {row.total_snapshots.toLocaleString("zh-CN")}</a></>
+              : "尚无公告快照"}</td>
+            <td data-label="待核查"><CoverageCount row={row} status="pending" count={row.pending_snapshots} /></td>
+            <td data-label="有披露声明"><CoverageCount row={row} status="with_evidence" count={row.with_evidence} /></td>
+            <td data-label="未见披露声明"><CoverageCount row={row} status="without_evidence" count={row.without_evidence} /></td>
+            <td data-label="最近本版核查">{row.last_reviewed_at ? time(row.last_reviewed_at) : "尚无本版核查记录"}
+              <span className="ciw-cell-description">解析器 {row.parser_version}</span></td>
           </tr>)}</tbody>
         </table></div> : <Empty>暂无适用披露核查的来源。</Empty>}
       </DataView>
     </Section>
   </>;
+}
+
+function CoverageCount({ row, status, count }: { row: DisclosureReviewCoverage; status: ReviewStatus; count: number }) {
+  if (!row.total_snapshots) return <>—</>;
+  if (!count) return <>{count ?? "—"}</>;
+  return <a className="ciw-text-link" href={reviewHref({ source: row.source_key, status, page: 1, limit: 25 })}
+    aria-label={`${sourceNames[row.source_key]} · ${reviewLabels[status]} ${count} 份`}>{count.toLocaleString("zh-CN")}</a>;
 }
 
 function SourceRow({ session, source, sync, track }: {
