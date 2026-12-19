@@ -89,6 +89,8 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 
 ## 组件热点与持续工作流
 
+已登录成员可用 `GET /api/v1/research-digest/archives` 读取保存的精选日期，日期按降序排列，支持 `date=YYYY-MM-DD`、`page` 和 `limit`。每项为工作区的归档日期，响应含 `data` 和 `pagination`。`GET /api/v1/research-digest/archives/{day}.md` 返回该文件的原始字节。日期没有归档时返回 404，归档目录不可读取时返回 503。调度器按日写入，API 以只读方式挂载同一私有卷。
+
 `GET /api/v1/component-hotspots?days=7` 支持 7 或 30 个滚动日，按当前版本修订的本地观察时间筛选。每个组件对明确关联的 CVE 去重，返回最多 20 项，附带高危数、关注状态和 UTC 窗口。
 
 `PATCH /api/v1/settings` 接受 `intel_auto_sync`、`auto_triage_enabled`。沿用管理员会话、CSRF、If-Match 及工作区审计。读取时 `auto_triage_ready` 表示已配置模型。管理员启用后，调度器按当前修订去重并复用分析任务的预算、证据快照、失败处理及审核流程。每日草稿的 `input_manifest.reviewed_analyses` 与 `verifications` 保留生成时选定的审核和结果 ID。

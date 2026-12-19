@@ -63,6 +63,9 @@ services:
       CIW_PUBLIC_BASE_URL: ${CIW_PUBLIC_BASE_URL:-}
       CIW_N8N_WORKER_KEY_PRESENT: "${CIW_N8N_OUTBOUND_SECRET:+1}"
       CIW_N8N_CALLBACK_SECRET: ${CIW_N8N_CALLBACK_SECRET:-}
+      CIW_DIGEST_ARCHIVE_DIR: /home/ciw/security-digest
+    volumes:
+      - digest_archive:/home/ciw/security-digest:ro
     ports:
       - "127.0.0.1:${CIW_HTTP_PORT:-8000}:8000"
     depends_on: &runtime-depends

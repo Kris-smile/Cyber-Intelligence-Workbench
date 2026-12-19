@@ -15,6 +15,7 @@ import { ResearchLibrary } from "./research-library";
 import { ResearchDetail, ResearchView } from "./research";
 import { ChinaDetail, ChinaView } from "./china";
 import { ResearchDigestView } from "./research-digest";
+import { DigestArchives } from "./digest-archives";
 import { ReportsView, ReportDetail } from "./reports";
 import { WorkflowSettings } from "./workflow-settings";
 import { EditionLinks } from "./editions";
@@ -86,6 +87,7 @@ export function Workbench({ session, pending, error, onLogout }: {
     : route.id && route.section === "vulnerabilities" ? route.id
     : route.id && route.section === "components" ? (route.id === "hotspots" ? "组件热点排行" : "组件详情")
     : route.id && route.section === "public-artifacts" ? "公开材料详情"
+    : route.section === "reports" && route.id === "digest-archive" ? "每日精选归档"
     : route.id && route.section === "reports" ? (route.id === "research-digest" ? "研究选题速览" : "日报详情")
     : route.section === "ai-runs" && route.id === "disclosure-queue" ? "披露建议待审队列"
     : route.id && route.section === "ai-runs" ? "分析详情"
@@ -141,11 +143,12 @@ export function Workbench({ session, pending, error, onLogout }: {
         {route.section === "research-tasks" && (route.id === "library" ? <ResearchLibrary /> : route.id
           ? <ResearchDetail key={route.id} id={route.id} session={session} /> : <ResearchView key={route.newTaskCve} session={session} newTaskCve={route.newTaskCve} />)}
         {route.section === "reports" && <>
-          {(!route.id || route.id === "research-digest") && <nav className="ciw-editions" aria-label="日报与选题">
+          {(!route.id || route.id === "research-digest" || route.id === "digest-archive") && <nav className="ciw-editions" aria-label="日报与选题">
             <a href="#/reports" aria-current={!route.id ? "page" : undefined}>日报归档</a>
             <a href="#/reports/research-digest" aria-current={route.id === "research-digest" ? "page" : undefined}>研究选题速览</a>
+            <a href="#/reports/digest-archive" aria-current={route.id === "digest-archive" ? "page" : undefined}>每日精选归档</a>
           </nav>}
-          {route.id === "research-digest" ? <ResearchDigestView /> : route.id
+          {route.id === "digest-archive" ? <DigestArchives /> : route.id === "research-digest" ? <ResearchDigestView /> : route.id
           ? <ReportDetail key={`${route.id}:${route.revision ?? ""}`} id={route.id} revisionId={route.revision} session={session} /> : <ReportsView session={session} />}
         </>}
         {route.section === "settings" && <WorkflowSettings session={session} />}

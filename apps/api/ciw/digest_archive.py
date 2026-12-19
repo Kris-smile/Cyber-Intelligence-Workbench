@@ -1,16 +1,18 @@
 """Markdown edition of the rolling, locally observed vulnerability brief."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+import errno
 import os
 from pathlib import Path
+import stat
 from tempfile import NamedTemporaryFile
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 
 from ciw.config import engine
-from ciw.intel_api import expensive
+from ciw.intel_api import Limit, PageNumber, expensive
 from ciw.report_schema import workspace_settings
 from ciw.research_digest import digest
 from ciw.research_export import DISCLOSURE, PLATFORM_NAMES, literal, public_url, stamp
@@ -82,6 +84,60 @@ def download_digest(hours: Literal["48", "72"] = "48", recent_only: bool = True,
     return Response(body, media_type="text/markdown", headers={
         "Content-Disposition": f'attachment; filename="ciw-digest-{now:%Y-%m-%d}-{hours}h.md"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+def archive_directory():
+    directory = os.getenv("CIW_DIGEST_ARCHIVE_DIR")
+    if not directory:
+        raise HTTPException(503, "digest_archive_unavailable")
+    return Path(directory)
+
+
+@router.get("/research-digest/archives")
+def list_archives(day: date | None = Query(None, alias="date"), number: PageNumber = None, limit: Limit = 25):
+    directory = archive_directory()
+    dates = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if len(entry.name) != 13 or not entry.name.endswith(".md") or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    stored_day = date.fromisoformat(entry.name[:-3])
+                except ValueError:
+                    continue
+                if stored_day.isoformat() == entry.name[:-3] and (day is None or day == stored_day):
+                    dates.append(stored_day)
+    except OSError as exc:
+        raise HTTPException(503, "digest_archive_unavailable") from exc
+    dates.sort(reverse=True)
+    total = len(dates)
+    pages = (total + limit - 1) // limit
+    page = min(number or 1, max(pages, 1))
+    start = (page - 1) * limit
+    return {"data": dates[start:start + limit],
+            "pagination": {"page": page, "total": total, "total_pages": pages, "page_size": limit}}
+
+
+@router.get("/research-digest/archives/{day}.md")
+def archived_digest(day: date):
+    directory = archive_directory()
+    filename = day.isoformat() + ".md"
+    try:
+        # Only read regular files in the archive. Avoid following symlinks or blocking on a FIFO.
+        with open(directory / filename, "rb", opener=lambda path, flags: os.open(
+            path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as entry:
+            if not stat.S_ISREG(os.fstat(entry.fileno()).st_mode):
+                raise HTTPException(404, "digest_archive_not_found")
+            body = entry.read()
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ELOOP, errno.EISDIR) and directory.is_dir():
+            raise HTTPException(404, "digest_archive_not_found") from exc
+        raise HTTPException(503, "digest_archive_unavailable") from exc
+    return Response(body, media_type="text/markdown", headers={
+        "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
     })
 
 

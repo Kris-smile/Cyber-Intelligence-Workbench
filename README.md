@@ -64,7 +64,9 @@ PoC / EXP 中心每行对应一个漏洞。可按漏洞编号、公告原生编�
 
 CVE 核查任务和已登记观察的中国公告都能在研究知识库找到。支持按漏洞编号、公告标题或任务标题检索。从中国公告详情可直接登记补丁、配置或资产核查，记录绑定当时的快照。CVE 档案另提供最近任务及资产清单规则。[研究知识库](http://localhost:5173/#/research-tasks/library)
 
-启用日报日程后，调度器在工作区每日设定时间到达后，将当日 48 小时选题精选写入 Compose 的 `digest_archive` 私有卷。文件名按工作区日期，同日首次成功写入后保留。自然日日报草稿继续使用数据库版本历史。要把一份已归档速览复制到当前目录：
+启用日报日程后，调度器在工作区每日设定时间到达后，将当日 48 小时选题精选写入 Compose 的 `digest_archive` 私有卷。文件名按工作区日期，同日首次成功写入后保留。进入「每日情报日报 → 每日精选归档」，选择日期并点击「查询」即可预览或下载当时保存的 Markdown。自然日日报草稿继续使用数据库版本历史。[每日精选归档](http://localhost:5173/#/reports/digest-archive)
+
+也可将归档文件复制到当前目录：
 
 ```sh
 docker compose --env-file .env -f infra/compose/compose.yaml cp scheduler:/home/ciw/security-digest/YYYY-MM-DD.md .
