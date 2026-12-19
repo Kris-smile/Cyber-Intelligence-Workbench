@@ -3,6 +3,7 @@ import type { Dashboard, Source } from "./contracts";
 import { VulnerabilityTable } from "./catalogs";
 import { Badge, DataView, Empty, Section, queryString, time, useData } from "./shared";
 import { sourceNames } from "./sources";
+import { SyncProgress } from "./sync-progress";
 
 type MetricProps = { title: string; value: number | null; scope: string } & (
   { href: string } | { onClick: () => void; expanded: boolean; controls: string }
@@ -25,12 +26,12 @@ function SourceCoverage({ sources }: { sources: Source[] }) {
     {sources.length ? <ul className="ciw-coverage">{sources.map(source => {
       const latest = source.latest_job;
       return <li key={source.key}>
-        <span className="ciw-status-dot" data-ready={!!source.last_success_at} aria-hidden="true" />
+        <span className="ciw-status-dot" data-ready={Boolean(source.last_success_at && latest?.state === "succeeded" && latest.result_ref?.complete)} aria-hidden="true" />
         <div>
           <strong>{sourceNames[source.key] ?? source.key}</strong>
-          <div className="ciw-muted">{source.last_success_at ? time(source.last_success_at) : "暂无成功同步"}</div>
+          <div className="ciw-muted">{source.last_success_at ? `上次完整同步 ${time(source.last_success_at)}` : "尚无完整同步"}</div>
+          {latest && <SyncProgress job={latest} />}
         </div>
-        {latest && latest.state !== "succeeded" && <Badge value={latest.state} />}
       </li>;
     })}</ul> : <Empty>暂无已配置的来源。</Empty>}
     <a className="ciw-text-link ciw-panel-link" href="#/sources">查看数据来源 <span aria-hidden="true">→</span></a>

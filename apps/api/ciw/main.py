@@ -151,7 +151,8 @@ def synthetic(body: SyntheticJob, request: Request, response: Response,
 @app.get("/api/v1/jobs/{job_id}")
 def job(job_id: UUID, current: Annotated[tuple, Depends(session)]):
     user, _ = current
-    columns = (jobs.c.id, jobs.c.state, jobs.c.attempt_count, jobs.c.last_error_code, jobs.c.result_ref)
+    columns = (jobs.c.id, jobs.c.state, jobs.c.attempt_count, jobs.c.last_error_code, jobs.c.result_ref,
+               jobs.c.run_after, jobs.c.finished_at)
     query = select(*columns).where(jobs.c.id == job_id)
     if user["role"] != "admin":
         query = query.where(jobs.c.requested_by == user["id"])

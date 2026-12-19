@@ -81,6 +81,10 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 
 `POST /ai-runs/{id}/reviews` 追加审核决定。已采纳的明确建议在两个目录的 `disclosure_evidence[]` 中携带 `attribution=analyst_review`、`run_id`、`review_id`、`reviewed_by` 与人工审核时间 `checked_at`。同一运行最近一次决定生效。当前目录只采纳当前来源快照的判断，中国公告历史只包含该次快照自身证据。来源规则核查仍在 `disclosure_review` 单独显示。
 
+## 采集任务进度
+
+`/sources` 和 `/dashboard` 的来源对象含有效的 `auto_sync_enabled`。关闭自动采集时 `next_due_at` 为空。最近任务和 `/jobs/{id}` 提供 `finished_at` 与 `run_after`，处于 `retry_wait` 的任务按后者重试。`result_ref` 的页数和记录数按任务累计，含同一任务重试前已提交的页。每页与采集断点、`saved_at` 同事务保存，来源的 `last_success_at` 仅在完整窗口完成时更新。历史任务可能缺少 `saved_at`，被拒收的早期目录用 `stale=true` 标识。上游要求延迟重试时，后台调度也会推迟该来源的下一次自动入队。
+
 ## 漏洞目录的编号分页
 
 `GET /vulnerabilities` 和 `GET /china/advisories` 支持 `page`（从 1 开始）和 `limit`（默认 25，范围 1–100）。指定 `page` 时返回 `data` 和 `pagination`。例如，筛选后共有 26 条且每页 25 条时，第二页的元数据为 `{"page":2,"page_size":25,"total":26,"total_pages":2}`，`data` 含最后一条。页码超出末页时返回末页。空结果返回空数组，`page=1`、`total=0`、`total_pages=0`。`page` 与 `cursor` 同时出现返回 400。

@@ -5,7 +5,7 @@ import hashlib
 from time import monotonic, sleep
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, true, update
 
 from ciw.config import engine, settings
 from ciw.intel_schema import data_sources, vulnerabilities
@@ -82,6 +82,35 @@ def collection_enabled(connection):
     return settings().intel_auto_sync if override is None else override
 
 
+def source_status_rows(connection, keys=None):
+    latest = select(jobs.c.id, jobs.c.state, jobs.c.last_error_code, jobs.c.result_ref,
+                    jobs.c.run_after, jobs.c.finished_at).where(
+        jobs.c.kind == INTEL_SYNC, jobs.c.payload["source_key"].astext == data_sources.c.key,
+    ).order_by(jobs.c.created_at.desc(), jobs.c.id.desc()).limit(1).lateral()
+    query = select(
+        data_sources.c.key, data_sources.c.kind, data_sources.c.enabled, data_sources.c.last_success_at,
+        data_sources.c.next_due_at, data_sources.c.coverage,
+        latest.c.id, latest.c.state, latest.c.last_error_code, latest.c.result_ref, latest.c.run_after, latest.c.finished_at,
+    ).select_from(data_sources.outerjoin(latest, true())).order_by(data_sources.c.key)
+    if keys is not None:
+        query = query.where(data_sources.c.key.in_(keys))
+    data = [dict(row) for row in connection.execute(query).mappings()]
+    for source in data:
+        job = {key: source.pop(key) for key in ("id", "state", "last_error_code", "result_ref", "run_after", "finished_at")}
+        source["latest_job"] = job if job["id"] is not None else None
+    return data
+
+
+def source_rows(connection):
+    data = source_status_rows(connection, SYNC_KEYS)
+    scheduled = collection_enabled(connection)
+    for source in data:
+        source["auto_sync_enabled"] = scheduled and source["enabled"]
+        if not source["auto_sync_enabled"]:
+            source["next_due_at"] = None
+    return data
+
+
 def queue_due_sources():
     now = datetime.now(UTC)
     with engine().begin() as connection:
@@ -121,7 +150,8 @@ def synchronize(job, finish):
     if key not in SYNC_KEYS:
         finish(job, "invalid_source", retryable=False)
         return
-    totals = {"records": 0, "revisions": 0, "pages": 0, "complete": False}
+    totals = dict(job["result_ref"] or {"records": 0, "revisions": 0, "pages": 0, "complete": False})
+    cve_page_cache = {}
     last_renewed = monotonic()
     last_request = None
 
@@ -132,8 +162,9 @@ def synchronize(job, finish):
                 renew_lease(connection, job)
             last_renewed = monotonic()
 
+    remaining_pages = max(1, PAGE_BUDGET - totals["pages"])
     try:
-        for _ in range(PAGE_BUDGET):
+        for page in range(1, remaining_pages + 1):
             with engine().begin() as connection:
                 renew_lease(connection, job)
                 source = connection.execute(select(data_sources).where(
@@ -142,6 +173,8 @@ def synchronize(job, finish):
                 if source is None:
                     raise SyncUnavailable
                 options = {}
+                if key == "cve_program":
+                    options["cve_page_cache"] = cve_page_cache
                 if key == "epss":
                     after = (source["cursor"] or {}).get("after", "")
                     cve_id = vulnerabilities.c.cve_id
@@ -165,13 +198,19 @@ def synchronize(job, finish):
                 totals["revisions"] += result["revisions"]
                 totals["pages"] += 1
                 totals["complete"] = batch.complete and not result.get("stale")
-                if totals["complete"] or result.get("stale") or totals["pages"] == PAGE_BUDGET:
-                    if not batch.complete and key in {"nvd", "epss", "osv"}:
+                if result.get("stale"):
+                    totals["stale"] = True
+                else:
+                    totals["saved_at"] = datetime.now(UTC).isoformat()
+                if batch.complete or result.get("stale") or page == remaining_pages:
+                    if not batch.complete and not result.get("stale"):
                         connection.execute(update(data_sources).where(data_sources.c.id == source["id"]).values(
                             next_due_at=datetime.now(UTC) + timedelta(minutes=1),
                         ))
                     finish(job, result_ref=totals, connection=connection)
                     return
+                # The cursor and the visible job progress must agree, including after a retry.
+                connection.execute(update(jobs).where(jobs.c.id == job["id"]).values(result_ref=totals))
     except LostLease:
         return
     except SyncUnavailable:
@@ -179,6 +218,15 @@ def synchronize(job, finish):
     except IngestConflict:
         finish(job, "source_cursor_changed")
     except SourceError as exc:
-        finish(job, exc.code, retryable=exc.retryable, retry_after=exc.retry_after)
+        if exc.retry_after and exc.code == "source_rate_limited":
+            with engine().begin() as connection:
+                if connection.scalar(select(jobs.c.id).where(*lease_filter(job)).with_for_update()) is None:
+                    return
+                connection.execute(update(data_sources).where(data_sources.c.key == key).values(
+                    next_due_at=func.greatest(data_sources.c.next_due_at, datetime.now(UTC) + timedelta(seconds=exc.retry_after)),
+                ))
+                finish(job, exc.code, retryable=exc.retryable, retry_after=exc.retry_after, connection=connection)
+        else:
+            finish(job, exc.code, retryable=exc.retryable, retry_after=exc.retry_after)
     except ValueError:
         finish(job, "source_invalid_data", retryable=False)

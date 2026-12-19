@@ -213,6 +213,8 @@ body {
 }
 
 .ciw-coverage .ciw-muted { font-size: .825rem; }
+.ciw-sync-progress { display: grid; justify-items: start; gap: .25rem; margin-top: .4rem; font-size: .825rem; }
+.ciw-sync-progress code { overflow-wrap: anywhere; }
 .ciw-status-dot {
   flex: none;
   width: .5rem;
@@ -365,14 +367,10 @@ body {
   overflow-wrap: anywhere;
 }
 
-.ciw-pagination,
-.ciw-job {
+.ciw-pagination {
   display: flex;
   flex-wrap: wrap;
   gap: .55rem;
-}
-
-.ciw-pagination {
   justify-content: flex-end;
   margin-top: .875rem;
 }
@@ -394,13 +392,6 @@ body {
 }
 .ciw-catalog-pager input { width: 4.25rem; }
 .ciw-catalog-pager button[aria-current="page"] { color: var(--ciw-accent); border-color: currentColor; }
-.ciw-job {
-  align-items: center;
-  margin-top: .5rem;
-  color: var(--ciw-muted);
-  font-size: .8125rem;
-}
-.ciw-job code,
 .ciw-table code,
 .ciw-definition code { overflow-wrap: anywhere; }
 
@@ -563,7 +554,6 @@ button.ciw-metric { cursor: pointer; }
   }
   .ciw-mobile-table tbody td:first-child { padding: 0 0 .4rem; }
   .ciw-mobile-table tbody td:first-child::before { content: none; }
-  .ciw-mobile-table .ciw-job { flex-wrap: wrap; }
 }
 
 .ciw-poc-sources { list-style: none; margin: 0; padding: 0; }

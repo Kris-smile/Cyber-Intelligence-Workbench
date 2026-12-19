@@ -13,6 +13,9 @@ const windowEnd = "2026-01-02T00:00:00Z";
 // Browser fixtures use synthetic data and exercise the public workbench contract.
 test("administrator sees an empty workbench, follows a sync job and filters the catalog", async ({ page }) => {
   let submitted = false;
+  let finished = false;
+  const batch = { id: "synthetic-job", state: "succeeded", attempt_count: 1,
+    result_ref: { pages: 12, records: 120, complete: false, saved_at: windowEnd } };
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
@@ -32,7 +35,7 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
         break;
       case "/api/v1/sources":
         await route.fulfill({ json: { data: [submitted
-          ? { ...source, last_success_at: windowStart } : source] } });
+          ? { ...source, last_success_at: windowStart, latest_job: finished ? batch : { id: batch.id, state: "queued" } } : source] } });
         break;
       case "/api/v1/disclosure-reviews/coverage":
         await route.fulfill({ json: { data: [{ source_key: source.key, reviewed_snapshots: 4,
@@ -60,7 +63,8 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
         await route.fulfill({ status: 202, json: { data: { job_id: "synthetic-job" } } });
         break;
       case "/api/v1/jobs/synthetic-job":
-        await route.fulfill({ json: { data: { id: "synthetic-job", state: "succeeded", attempt_count: 1 } } });
+        finished = true;
+        await route.fulfill({ json: { data: batch } });
         break;
       case "/api/v1/vulnerabilities":
         await route.fulfill({ json: { data: [], next_cursor: null } });
@@ -88,7 +92,9 @@ test("administrator sees an empty workbench, follows a sync job and filters the 
   await expect(page.getByLabel("核查状态")).toHaveValue("pending");
   await page.locator("main").getByRole("link", { name: "自动化工作流" }).click();
   await page.getByRole("button", { name: "立即同步" }).click();
-  await expect(page.getByRole("status")).toContainText("同步完成");
+  await expect(page.getByRole("status")).toContainText("本轮待续采");
+  await expect(page.getByRole("status")).toContainText("120 条记录");
+  await expect(page.getByRole("button", { name: "继续同步" })).toBeEnabled();
 
   await page.getByRole("link", { name: "漏洞情报" }).click();
   await expect(page.getByText("暂无 CVE。同步来源后，已导入的记录会显示在这里。")).toBeVisible();

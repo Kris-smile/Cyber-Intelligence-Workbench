@@ -14,7 +14,8 @@ from ciw.ai_schema import ai_reviews, ai_runs
 from ciw.china_api import advisory_query, fields, record, snap
 from ciw.config import engine
 from ciw.intel_jobs import lease_filter
-from ciw.intel_schema import component_watches, data_sources, vulnerabilities, vulnerability_revisions
+from ciw.intel_schema import component_watches, vulnerabilities, vulnerability_revisions
+from ciw.report_coverage import capture_sources, coverage_lines
 from ciw.report_schema import report_items, report_revisions, reports, workspace_settings
 from ciw.research_schema import research_results, research_tasks
 from ciw.schema import audit_events, jobs
@@ -170,12 +171,10 @@ def compose(conn, day, zone_name, start, end):
     watches = sorted(str(value) for value in conn.scalars(select(component_watches.c.component_id).where(component_watches.c.enabled)))
     international_count, international = international_items(conn, start, end, set(watches))
     china_count, china = china_items(conn, start, end)
-    coverage = [{"key": r.key, "coverage": r.coverage, "last_success_at": r.last_success_at.isoformat() if r.last_success_at else None}
-                for r in conn.execute(select(data_sources.c.key, data_sources.c.coverage, data_sources.c.last_success_at)
-                                      .order_by(data_sources.c.key))]
+    coverage = capture_sources(conn)
     findings = reviewed_findings(conn, international)
     verification_count, verifications = verification_findings(conn, start, end)
-    manifest = {"template_version": "zh-local-2", "reviewed_analyses": findings,
+    manifest = {"template_version": "zh-local-3", "reviewed_analyses": findings,
                 "verification_count": verification_count, "verifications": verifications, "priority_version": "watch-kev-cvss-1",
                 "international_count": international_count, "china_count": china_count,
                 "edition_limit": ITEMS_PER_EDITION, "watched_component_ids": watches, "sources": coverage}
@@ -202,10 +201,7 @@ def compose(conn, day, zone_name, start, end):
         lines.extend(["", "## 当日登记的验证结果", f"列出 {len(verifications)} 条，共 {verification_count} 条。"])
         lines.extend(f"- {item['cve_id']}：{methods[item['method']]}，{outcomes[item['outcome']]}。"
                      for item in verifications)
-    lines.extend(["", "## 来源覆盖（生成时）"])
-    lines.extend(f"- {s['key']}：最近成功采集 {s['last_success_at'] or '暂无记录'}" for s in coverage)
-    if not coverage:
-        lines.append("暂无已登记来源。")
+    lines.extend(coverage_lines(coverage))
     return "\n".join(lines), manifest, international + china
 
 

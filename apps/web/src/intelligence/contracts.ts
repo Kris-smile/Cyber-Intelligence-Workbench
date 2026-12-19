@@ -15,8 +15,9 @@ export type Source = {
   enabled: boolean;
   last_success_at?: string | null;
   next_due_at?: string | null;
+  auto_sync_enabled?: boolean;
   coverage?: Coverage;
-  latest_job: Pick<Job, "id" | "state" | "last_error_code" | "result_ref"> | null;
+  latest_job: SyncJob | null;
 };
 
 export type Snapshot = {
@@ -202,5 +203,9 @@ export type Job = {
   state: string;
   attempt_count: number;
   last_error_code?: string | null;
-  result_ref?: { pages: number; records: number; complete: boolean } | null;
+  run_after?: string | null;
+  finished_at?: string | null;
+  result_ref?: { pages: number; records: number; complete: boolean; saved_at?: string; stale?: boolean } | null;
 };
+
+export type SyncJob = Omit<Job, "attempt_count">;

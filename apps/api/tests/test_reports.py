@@ -90,6 +90,8 @@ def test_reports_keep_both_editions_and_published_version(workspace, monkeypatch
     assert {k: draft["input_manifest"][k] for k in ("international_count", "china_count")} == {
         "international_count": 1, "china_count": 1}
     assert len(draft["items"]) == 2
+    assert draft["input_manifest"]["template_version"] == "zh-local-3"
+    assert "CNVD · 手动导入 · 最近导入" in draft["body_markdown"]
     assert CVE in draft["body_markdown"] and "CNVD-2099-00001" in draft["body_markdown"]
     assert "future title" not in draft["body_markdown"]
     published = {"revision_id": draft["id"]}

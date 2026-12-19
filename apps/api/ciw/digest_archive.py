@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from ciw.config import engine
 from ciw.intel_api import Limit, PageNumber, expensive
+from ciw.report_coverage import capture_sources, coverage_lines
 from ciw.report_schema import workspace_settings
 from ciw.research_digest import digest
 from ciw.research_export import DISCLOSURE, PLATFORM_NAMES, literal, public_url, stamp
@@ -72,8 +73,8 @@ def format_digest(brief):
 
 
 def make_edition(conn, hours, end, *, recent_only=True, published_only=False):
-    return format_digest(digest(conn, hours, 1, EDITION_LIMIT, end, recent_only=recent_only,
-                                published_only=published_only))
+    brief = digest(conn, hours, 1, EDITION_LIMIT, end, recent_only=recent_only, published_only=published_only)
+    return format_digest(brief) + "\n".join(coverage_lines(capture_sources(conn))) + "\n"
 
 
 @router.get("/research-digest.md")

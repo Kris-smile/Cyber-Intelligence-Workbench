@@ -164,7 +164,8 @@ def test_cve_resumes_at_record_offset_and_pins_delta_and_records(monkeypatch):
             return sources.SourceResponse(_cve(CVE_SECOND, "REJECTED"))
         pytest.fail(f"Unexpected request: {url}")
 
-    first = sources.fetch_source("cve_program", transport=transport)
+    cache = {}
+    first = sources.fetch_source("cve_program", transport=transport, cve_page_cache=cache)
     assert not first.complete
     assert first.cursor["offset"] == 1
     assert first.records[0].cve_ids == (CVE,)
@@ -173,11 +174,14 @@ def test_cve_resumes_at_record_offset_and_pins_delta_and_records(monkeypatch):
     assert json.loads(first.records[0].raw_body)["disclosure_locator"] == first.records[0].disclosure_locator
     assert first.records[0].ranges[0].raw_range == ">= 1.0, < 2.0"
     assert b"untrusted" not in first.records[0].raw_body
-    second = sources.fetch_source("cve_program", first.cursor, transport=transport)
+    second = sources.fetch_source("cve_program", first.cursor, transport=transport, cve_page_cache=cache)
     assert second.complete
     assert second.records[0].lifecycle_status == "rejected"
     assert second.records[0].upstream_updated_at == datetime(2025, 3, 2, 4, 5, 6, tzinfo=UTC)
     assert second.cursor == {"head": HEAD}
+    assert sum(url.startswith(sources.CVE_COMMITS) for url in requested) == 1
+    sources.fetch_source("cve_program", second.cursor, transport=transport, cve_page_cache=cache)
+    assert sum(url.startswith(sources.CVE_COMMITS) for url in requested) == 2
     assert all(HEAD in url for url in requested if not url.startswith(sources.CVE_COMMITS))
 
 

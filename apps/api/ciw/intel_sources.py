@@ -580,7 +580,7 @@ def _cve_delta(request, commit, offset, budget):
     return batch, len(entries)
 
 
-def _cve_program(request, cursor):
+def _cve_program(request, cursor, page_cache=None):
     previous = cursor.get("head")
     target = cursor.get("target")
     page = cursor.get("page", 1)
@@ -596,7 +596,13 @@ def _cve_program(request, cursor):
         or type(offset) is not int or offset < 0
     ):
         raise SourceError("source_invalid_cursor")
-    commits = _commits(request, page, target)
+    commits = page_cache.get((target, page)) if target and page_cache is not None else None
+    if commits is None:
+        commits = _commits(request, page, target)
+        if commits and page_cache is not None:
+            # A page pinned to a commit is immutable. Never reuse a lookup for the live head.
+            page_cache.clear()
+            page_cache[(target or commits[0], page)] = commits
     if not commits:
         raise SourceError("source_commit_history_gap")
     target = target or commits[0]
@@ -891,9 +897,10 @@ def fetch_source(
     transport: Transport = fetch_json,
     heartbeat: Callable[[], None] | None = None,
     inventory: tuple[str, ...] | None = None,
+    cve_page_cache: dict | None = None,
 ) -> SourceBatch:
     """Return one bounded batch with a cursor to persist only after successful storage."""
-    adapters = {"cve_program": _cve_program, "cisa_kev": _kev, "github_advisory": _github_advisory, "nvd": _nvd}
+    adapters = {"cisa_kev": _kev, "github_advisory": _github_advisory, "nvd": _nvd}
     if key not in SOURCES:
         raise SourceError("source_not_registered")
     if cursor is not None and not isinstance(cursor, dict):
@@ -907,6 +914,8 @@ def fetch_source(
             heartbeat()
         return result
 
+    if key == "cve_program":
+        return _cve_program(request, cursor or {}, cve_page_cache)
     if key == "epss":
         return _epss(request, cursor or {}, inventory=inventory)
     if key == "osv":

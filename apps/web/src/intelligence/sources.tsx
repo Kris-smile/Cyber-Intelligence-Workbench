@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, request } from "../api";
 import type { Session } from "../api";
 import { Button } from "../components/button";
-import type { DisclosureReviewCoverage, Job, Source } from "./contracts";
+import type { DisclosureReviewCoverage, Job, Source, SyncJob } from "./contracts";
 import { reviewHref, reviewLabels, type ReviewStatus } from "./review-location";
-import { Badge, DataView, Empty, ErrorNotice, Section, time, useData } from "./shared";
+import { DataView, Empty, ErrorNotice, Section, time, useData } from "./shared";
+import { SyncProgress } from "./sync-progress";
 
 export const sourceNames: Record<string, string> = {
   cve_program: "CVE Program",
@@ -19,30 +20,7 @@ export const sourceNames: Record<string, string> = {
   analyst_metadata: "人工来源",
 };
 
-type SyncState = { id: string; job?: Pick<Job, "state" | "last_error_code" | "result_ref"> };
-type SyncMap = Record<string, SyncState>;
-
-const syncErrors: Record<string, string> = {
-  source_rate_limited: "上游限制了请求频率",
-  source_network_error: "网络连接失败",
-  source_http_error: "上游服务返回错误",
-  source_response_too_large: "上游响应超过大小限制",
-  source_address_blocked: "上游地址不符合来源配置",
-  source_url_blocked: "上游链接不符合来源配置",
-  source_unsupported_encoding: "上游返回了不支持的编码",
-  source_commit_history_gap: "增量更新缺少中间版本",
-  source_catalog_regressed: "上游目录版本回退",
-  source_incomplete_catalog: "上游返回的目录不完整",
-  source_incomplete_delta: "上游增量记录不完整",
-  source_invalid_cursor: "同步断点无效",
-  source_invalid_pagination: "上游分页信息无效",
-  source_invalid_json: "上游返回的 JSON 格式无效",
-  source_invalid_schema: "上游数据结构无法识别",
-  source_record_missing: "上游缺少预期的公告",
-  source_record_mismatch: "上游公告与请求编号不符",
-  source_invalid_inventory: "待核对的漏洞清单格式无效",
-  source_not_registered: "来源尚未登记",
-};
+type SyncState = { id: string; job?: SyncJob };
 
 function coverageText(source: Source) {
   const coverage = source.coverage;
@@ -65,12 +43,7 @@ export function SourcesView({ session }: { session: Session }) {
   const [refresh, setRefresh] = useState(0);
   const sources = useData<Source[]>("/sources", refresh, true);
   const reviews = useData<DisclosureReviewCoverage[]>("/disclosure-reviews/coverage", refresh, true);
-  const [syncs, setSyncs] = useState<SyncMap>({});
-
-  function track(key: string, sync: SyncState) {
-    setSyncs((previous) => ({ ...previous, [key]: sync }));
-    if (sync.job?.state === "succeeded") setRefresh((previous) => previous + 1);
-  }
+  const refreshSources = useCallback(() => setRefresh(previous => previous + 1), []);
 
   return <>
     <nav className="ciw-operation-links" aria-label="工作流入口">
@@ -79,13 +52,14 @@ export function SourcesView({ session }: { session: Session }) {
       <a href="#/settings">配置日程与 Telegram 通知 <span aria-hidden="true">↗</span></a>
     </nav>
     <Section title="上游同步">
+      <button className="ciw-secondary" type="button" onClick={refreshSources}>刷新采集状态</button>
       <DataView state={sources} onRetry={() => setRefresh((previous) => previous + 1)}>
         {({ data }) => data.length ? (
           <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
-            <thead><tr><th scope="col">来源</th><th scope="col">状态</th><th scope="col">覆盖范围</th><th scope="col">上次成功更新</th>
+            <thead><tr><th scope="col">来源</th><th scope="col">状态</th><th scope="col">覆盖范围</th><th scope="col">上次完整同步</th>
               <th scope="col">下次计划同步</th><th scope="col">同步</th></tr></thead>
             <tbody>{data.map((source) => (
-              <SourceRow key={source.key} source={source} session={session} sync={syncs[source.key]} track={track} />
+              <SourceRow key={source.key} source={source} session={session} onRefresh={refreshSources} />
             ))}</tbody>
           </table></div>
         ) : <Empty>暂无已配置的来源。</Empty>}
@@ -124,20 +98,18 @@ function CoverageCount({ row, status, count }: { row: DisclosureReviewCoverage; 
     aria-label={`${sourceNames[row.source_key]} · ${reviewLabels[status]} ${count} 份`}>{count.toLocaleString("zh-CN")}</a>;
 }
 
-function SourceRow({ session, source, sync, track }: {
+function SourceRow({ session, source, onRefresh }: {
   session: Session;
   source: Source;
-  sync?: SyncState;
-  track: (key: string, sync: SyncState) => void;
+  onRefresh: () => void;
 }) {
+  const [tracked, setTracked] = useState<{ source: Source; sync: SyncState }>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>();
   const [pollingError, setPollingError] = useState<unknown>();
   const [pollGeneration, setPollGeneration] = useState(0);
   const attemptKey = useRef<string>(undefined);
-  const update = useRef(track);
-  useEffect(() => { update.current = track; }, [track]);
-
+  const sync = tracked?.source === source ? tracked.sync : undefined;
   const reported = sync ?? (source.latest_job && { id: source.latest_job.id, job: source.latest_job });
   const id = reported?.id;
   const state = reported?.job?.state;
@@ -156,8 +128,9 @@ function SourceRow({ session, source, sync, track }: {
         if (controller.signal.aborted) return;
         setPollingError(undefined);
         retries = 0;
-        update.current(source.key, { id: job.id, job });
-        if (job.state !== "succeeded" && job.state !== "failed") timer = setTimeout(poll, 2500);
+        setTracked({ source, sync: { id: job.id, job } });
+        if (job.state === "succeeded" || job.state === "failed") onRefresh();
+        else timer = setTimeout(poll, 2500);
       } catch (failure) {
         if (controller.signal.aborted) return;
         setPollingError(failure);
@@ -171,7 +144,7 @@ function SourceRow({ session, source, sync, track }: {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id, isAdmin, pending, pollGeneration, source.key]);
+  }, [id, isAdmin, pending, pollGeneration, source, onRefresh]);
 
   async function syncNow() {
     setSubmitting(true);
@@ -183,7 +156,8 @@ function SourceRow({ session, source, sync, track }: {
         method: "POST",
         headers: { "X-CSRF-Token": session.csrf_token, "Idempotency-Key": attemptKey.current },
       });
-      track(source.key, { id: result.job_id });
+      setTracked({ source, sync: { id: result.job_id } });
+      onRefresh();
       attemptKey.current = undefined;
     } catch (failure) {
       setError(failure);
@@ -198,21 +172,17 @@ function SourceRow({ session, source, sync, track }: {
       <td data-label="来源"><strong>{sourceNames[source.key] ?? source.key}</strong><span className="ciw-cell-description">{source.key}</span></td>
       <td data-label="状态">{source.coverage?.mode === "manual" ? "手动导入" : source.enabled ? "已启用" : "已停用"}</td>
       <td data-label="覆盖范围">{coverageText(source)}</td>
-      <td data-label="上次成功更新">{time(source.last_success_at)}</td>
-      <td data-label="下次计划同步">{time(source.next_due_at)}</td>
+      <td data-label="上次完整同步">{source.last_success_at ? time(source.last_success_at) : "尚无完整同步"}</td>
+      <td data-label="下次计划同步">{source.auto_sync_enabled === false
+        ? "自动采集已关闭" : time(source.next_due_at)}</td>
       <td data-label="同步">
         {isAdmin && source.enabled && source.coverage?.mode !== "manual" && source.key !== "analyst_metadata" && (
           <Button type="button" className="ciw-primary" disabled={submitting || pending} onClick={() => void syncNow()}>
-            {submitting ? "正在提交…" : reported?.job?.result_ref?.complete === false ? "继续同步" : "立即同步"}
+            {submitting ? "正在提交…" : !pending && (source.coverage?.coverage_complete === false ||
+              (reported?.job?.result_ref?.complete === false && !reported.job.result_ref.stale)) ? "继续同步" : "立即同步"}
           </Button>
         )}
-        {id && <div className="ciw-job" role="status">
-          <Badge value={state ?? "queued"} />
-          {reported?.job?.result_ref?.complete === false && <span>当前范围尚未读完</span>}
-          {reported?.job?.last_error_code && <span>
-            {syncErrors[reported.job.last_error_code] ?? "同步发生错误"}<code className="ciw-cell-description">{reported.job.last_error_code}</code>
-          </span>}
-        </div>}
+        {id && <SyncProgress job={reported?.job ?? { id, state: "queued" }} />}
         {error !== undefined && <ErrorNotice error={error} />}
         {pollingError !== undefined && <ErrorNotice error={pollingError} onRetry={() => {
           setPollingError(undefined);

@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import case, exists, false, func, literal, or_, select, true
+from sqlalchemy import case, exists, false, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ciw import auth
@@ -21,13 +21,13 @@ from ciw.public_poc import (attach_catalog_observations, attach_report_status, c
                             report_identifiers, vulnerability_catalog_query)
 from ciw.reviewed_disclosures import reviewed_observations
 from ciw.disclosure_review import REVIEW_SOURCES, get_review_coverage, review_snapshot_query
-from ciw.intel_jobs import INTEL_SYNC, SYNC_KEYS, SyncInProgress, SyncUnavailable, collection_enabled, submit_sync
+from ciw.intel_jobs import SyncInProgress, SyncUnavailable, source_rows, submit_sync
 from ciw.intel_schema import (
     affected_ranges, artifact_revisions, component_aliases, component_watches, components,
     data_sources, intelligence_claims, public_artifacts, source_records, source_snapshots,
     vulnerabilities, vulnerability_artifacts, vulnerability_revisions,
 )
-from ciw.schema import audit_events, jobs
+from ciw.schema import audit_events
 
 router = APIRouter(prefix="/api/v1", tags=["intelligence"])
 Session = Annotated[tuple, Depends(auth.session)]
@@ -159,25 +159,6 @@ def numbered_page(connection, query, limit, number, *ordering):
     current = min(number, max(1, total_pages))
     data = rows(connection, query.order_by(*ordering).offset((current - 1) * limit).limit(limit))
     return {"data": data, "pagination": {"page": current, "page_size": limit, "total": total, "total_pages": total_pages}}
-
-
-def source_rows(connection):
-    latest = select(jobs.c.id, jobs.c.state, jobs.c.last_error_code, jobs.c.result_ref).where(
-        jobs.c.kind == INTEL_SYNC, jobs.c.payload["source_key"].astext == data_sources.c.key,
-    ).order_by(jobs.c.created_at.desc(), jobs.c.id.desc()).limit(1).lateral()
-    data = rows(connection, select(
-        data_sources.c.key, data_sources.c.kind, data_sources.c.enabled, data_sources.c.last_success_at,
-        data_sources.c.next_due_at, data_sources.c.coverage,
-        latest.c.id, latest.c.state, latest.c.last_error_code, latest.c.result_ref,
-    ).select_from(data_sources.outerjoin(latest, true()))
-        .where(data_sources.c.key.in_(SYNC_KEYS)).order_by(data_sources.c.key))
-    scheduled = collection_enabled(connection)
-    for source in data:
-        job = {key: source.pop(key) for key in ("id", "state", "last_error_code", "result_ref")}
-        source["latest_job"] = job if job["id"] is not None else None
-        if not scheduled:
-            source["next_due_at"] = None
-    return data
 
 
 @router.get("/vulnerabilities", dependencies=[Depends(expensive)])

@@ -12,8 +12,9 @@ from ciw.china_schema import china_advisory_snapshots
 from ciw.config import engine
 from ciw.disclosure import attach_disclosure
 from ciw.disclosure_review import REVIEW_SOURCES
+from ciw.intel_jobs import source_rows
 from ciw.intel_api import (
-    expensive, known_score, priority, rows, source_rows, vulnerability_query, watched_match,
+    expensive, known_score, priority, rows, vulnerability_query, watched_match,
 )
 from ciw.intel_schema import (
     component_watches, data_sources, disclosure_snapshot_reviews, intelligence_claims,
