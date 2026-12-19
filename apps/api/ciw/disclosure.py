@@ -32,6 +32,8 @@ def advisory_url(key, record_key):
 def claim_observation(value, locator, source_key=None):
     location = {"/containers/cna/references": "cna_references",
                 "/references": "nvd_references" if source_key == "nvd" else "advisory_references", "/disclosure_status": "snapshot_field"}.get(locator)
+    if source_key == "cve_program" and locator and re.fullmatch(r"/containers/adp/\d+/metrics/\d+/other/content", locator):
+        location = "cisa_ssvc"
     return {"kind": value.get("kind", "unknown"), "status": value["status"],
             "evidence_location": location,
             **({"reference_platforms": value["reference_platforms"]} if value.get("reference_platforms") else {})}
@@ -47,7 +49,8 @@ def linked_disclosures():
         vulnerabilities.join(vulnerability_artifacts, links.vulnerability_id == vulnerabilities.c.id)
         .join(intelligence_claims, claims.vulnerability_artifact_id == links.id)
         .join(source_snapshots, source_snapshots.c.id == claims.snapshot_id)
-        .join(source_records, source_records.c.current_snapshot_id == source_snapshots.c.id)
+        .join(source_records, (source_records.c.id == source_snapshots.c.record_id)
+              & (source_records.c.current_snapshot_id == source_snapshots.c.id))
         .join(data_sources, data_sources.c.id == source_records.c.source_id)
     ).where(
         links.status != "retracted", source_records.c.active, claims.parser_version == PARSER_VERSION,

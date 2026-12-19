@@ -47,8 +47,7 @@ function AdvisorySources({ identifier, view }: { identifier: string; view: PocCa
   }</DataView>;
 }
 
-export function ArtifactsView({ query }: { query: string }) {
-  const view = readCatalogLocation(query);
+function PublicCatalog({ view }: { view: PocCatalogLocation }) {
   const { term, page, size, expanded } = view;
   const [refresh, setRefresh] = useState(0);
   const list = useData<CatalogEntry[]>(apiPath + queryString({ q: term, page: String(page), limit: String(size) }), refresh);
@@ -98,5 +97,65 @@ export function ArtifactsView({ query }: { query: string }) {
       {pagination && <CatalogPager metadata={pagination} setPage={value => navigate({ page: value })}
         setSize={value => navigate({ size: value, page: 1 })} name="公开 PoC 分页" unit="个漏洞" />}
     </>}</DataView>
+  </>;
+}
+
+type Mention = { cve_id: string; source_key: string; external_key: string; snapshot_id: string;
+  checked_at: string | null; source_url: string | null; observation: DisclosureObservation };
+
+function Mentions({ view }: { view: PocCatalogLocation }) {
+  const { term, page, size, kind } = view;
+  const [refresh, setRefresh] = useState(0);
+  const path = "/public-artifacts/mentions" + queryString({ q: term, kind: kind || "", page: String(page), limit: String(size) });
+  const list = useData<Mention[]>(path, refresh);
+  const effectivePage = list.status === "ready" ? list.value.pagination?.page : undefined;
+  useEffect(() => {
+    if (effectivePage !== undefined && effectivePage !== page) {
+      window.location.replace(catalogHref({ term, mentions: true, kind, size, page: effectivePage }));
+    }
+  }, [term, page, kind, size, effectivePage]);
+  function navigate(next: Partial<PocCatalogLocation>) {
+    const current = readCatalogLocation(window.location.hash.split("?")[1] ?? "");
+    window.location.hash = catalogHref({ ...current, page: 1, ...next });
+  }
+  const back = catalogParams(view);
+  back.set("from", "public-artifacts");
+  return <>
+    <p className="ciw-reading">当前国际公告引用中提及的材料。每条声明保留报告公告和核查快照，公开状态待确认。</p>
+    <form className="ciw-filters" onSubmit={event => {
+      event.preventDefault();
+      navigate({ term: String(new FormData(event.currentTarget).get("q") ?? "").trim() });
+    }}>
+      <label>检索公告提及<input key={term} name="q" type="search" defaultValue={term} maxLength={120} placeholder="CVE 或公告编号" /></label>
+      <label>材料类型<select value={kind ?? ""} onChange={e => navigate({ kind: e.target.value })}>
+        <option value="">全部类型</option><option value="poc">PoC</option><option value="exp">EXP</option><option value="unknown">类型未注明</option>
+      </select></label>
+      <Button type="submit" className="ciw-primary">查询</Button>
+    </form>
+    <DataView state={list} onRetry={() => setRefresh(n => n + 1)}>{({ data, pagination }) => <>
+      {data.length ? <div className="ciw-table-wrap"><table className="ciw-table ciw-mobile-table">
+        <thead><tr><th scope="col">漏洞</th><th scope="col">公告提及</th><th scope="col">报告公告</th><th scope="col">核查记录</th></tr></thead>
+        <tbody>{data.map(row => <tr key={[row.cve_id, row.snapshot_id, row.observation.kind, row.observation.evidence_location].join(":")}>
+          <td data-label="漏洞"><a className="ciw-id" href={`#/vulnerabilities/${encodeURIComponent(row.cve_id)}`}>{row.cve_id}</a></td>
+          <td data-label="公告提及">{observationLabel(row.observation)}<PlatformReferences platforms={row.observation.reference_platforms} /></td>
+          <td data-label="报告公告"><AdvisoryLink url={row.source_url} source={row.source_key} />
+            <span className="ciw-cell-description">{row.external_key} · {locationLabel(row.observation.evidence_location)}</span></td>
+          <td data-label="核查记录"><a href={`#/source-snapshots/${encodeURIComponent(row.snapshot_id)}?${back}`}>查看来源快照</a>
+            <span className="ciw-cell-description">{time(row.checked_at)}</span></td>
+        </tr>)}</tbody></table></div> : <Empty>当前条件下没有公告提及记录。</Empty>}
+      {pagination && <CatalogPager name="公告提及分页" unit="条声明" metadata={pagination}
+        setPage={value => navigate({ page: value })} setSize={value => navigate({ size: value })} />}
+    </>}</DataView>
+  </>;
+}
+
+export function ArtifactsView({ query }: { query: string }) {
+  const view = readCatalogLocation(query);
+  return <>
+    <nav className="ciw-editions" aria-label="材料披露状态">
+      <a href="#/public-artifacts" aria-current={view.mentions ? undefined : "page"}>已公开 PoC</a>
+      <a href="#/public-artifacts?view=mentions" aria-current={view.mentions ? "page" : undefined}>公告提及</a>
+    </nav>
+    {view.mentions ? <Mentions view={view} /> : <PublicCatalog view={view} />}
   </>;
 }

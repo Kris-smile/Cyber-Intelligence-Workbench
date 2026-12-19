@@ -11,6 +11,7 @@ export function upstreamTimeLabel(source: string) {
 }
 
 const evidenceLocations: Record<string, string> = {
+  cisa_ssvc: "CISA SSVC 评估时已公开 PoC",
   advisory_references: "公告引用栏目",
   nvd_references: "NVD 引用栏目",
   cna_references: "CNA 引用栏目",

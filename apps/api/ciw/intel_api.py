@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ciw import auth
 from ciw.config import engine
-from ciw.disclosure import attach_catalog_checks, attach_disclosure, snapshot_review
+from ciw.disclosure import advisory_url, attach_catalog_checks, attach_disclosure, claim_observation, linked_disclosures, snapshot_review
 from ciw.disclosure_excerpts import get_excerpts
 from ciw.public_poc import (attach_catalog_observations, attach_report_status, catalog_query, grouped_sources,
                             report_identifiers, vulnerability_catalog_query)
@@ -25,7 +25,7 @@ from ciw.intel_jobs import SyncInProgress, SyncUnavailable, source_rows, submit_
 from ciw.nvd_history import history_enabled, history_rows
 from ciw.intel_schema import (
     affected_ranges, artifact_revisions, component_aliases, component_watches, components,
-    data_sources, intelligence_claims, public_artifacts, source_records, source_snapshots,
+    data_sources, disclosure_snapshot_reviews, intelligence_claims, public_artifacts, source_records, source_snapshots,
     vulnerabilities, vulnerability_artifacts, vulnerability_revisions,
 )
 from ciw.schema import audit_events
@@ -325,6 +325,29 @@ def catalog_vulnerabilities(q: Search = None, number: PageNumber = None, limit: 
     with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
         return numbered_page(connection, query, limit, number or 1,
                              fields.checked_at.desc().nulls_last(), fields.identifier)
+
+
+@router.get("/public-artifacts/mentions", dependencies=[Depends(expensive)])
+def international_mentions(q: Search = None, kind: Literal["poc", "exp", "unknown"] | None = None,
+                          number: PageNumber = None, limit: Limit = 25):
+    evidence = linked_disclosures().subquery()
+    s = evidence.c
+    review = disclosure_snapshot_reviews.c
+    query = select(s.cve_id, s.key.label("source_key"), s.external_key, s.snapshot_id, s.evidence_locator, s.value,
+                   review.reviewed_at.label("checked_at")).select_from(
+        evidence.outerjoin(disclosure_snapshot_reviews, review.snapshot_id == s.snapshot_id)
+    ).where(s.value["status"].astext == "reported")
+    if kind:
+        query = query.where(s.value["kind"].astext == kind)
+    if q and q.strip():
+        query = query.where(or_(*(col.icontains(q.strip(), autoescape=True) for col in (s.cve_id, s.external_key))))
+    with engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
+        result = numbered_page(connection, query, limit, number or 1, review.reviewed_at.desc().nulls_last(),
+                               s.cve_id, s.key, s.snapshot_id, s.value["kind"].astext, s.evidence_locator)
+        for row in result["data"]:
+            row["source_url"] = advisory_url(row["source_key"], row["external_key"])
+            row["observation"] = claim_observation(row.pop("value"), row.pop("evidence_locator"), row["source_key"])
+        return result
 
 
 @router.get("/public-artifacts/catalog/vulnerabilities/{identifier}/sources", dependencies=[Depends(expensive)])

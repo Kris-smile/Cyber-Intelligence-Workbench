@@ -1,4 +1,4 @@
-export type PocCatalogLocation = { term: string; page: number; size: number; expanded?: string };
+export type PocCatalogLocation = { term: string; page: number; size: number; expanded?: string; mentions?: boolean; kind?: string };
 
 export function readCatalogLocation(query: string): PocCatalogLocation {
   const params = new URLSearchParams(query);
@@ -9,11 +9,17 @@ export function readCatalogLocation(query: string): PocCatalogLocation {
     page: Number.isSafeInteger(page) && page > 0 && page <= 2147483647 ? page : 1,
     size: [10, 25, 50, 100].includes(size) ? size : 25,
     expanded: params.get("expanded")?.slice(0, 32) || undefined,
+    mentions: params.get("view") === "mentions",
+    kind: ["poc", "exp", "unknown"].includes(params.get("kind") ?? "") ? params.get("kind")! : "",
   };
 }
 
 export function catalogParams(view: PocCatalogLocation) {
   const params = new URLSearchParams();
+  if (view.mentions) {
+    params.set("view", "mentions");
+    if (view.kind) params.set("kind", view.kind);
+  }
   if (view.term) params.set("q", view.term);
   params.set("page", String(view.page));
   params.set("limit", String(view.size));

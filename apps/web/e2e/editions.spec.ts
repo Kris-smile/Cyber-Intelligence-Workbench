@@ -290,6 +290,30 @@ for (const catalog of [
   });
 }
 
+test("mention search and page size changes made together reach the API", async ({ page }) => {
+  let filters: Record<string, string> = {};
+  await page.route("**/api/v1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session")) return route.fulfill({ json: { data: session } });
+    if (!url.pathname.endsWith("/public-artifacts/mentions")) return route.fulfill({ status: 404 });
+    filters = Object.fromEntries(url.searchParams);
+    return route.fulfill({ json: { data: [], pagination: {
+      page: 1, page_size: Number(filters.limit), total: 0, total_pages: 0,
+    } } });
+  });
+  await page.goto("/#/public-artifacts?view=mentions&kind=exp");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("navigation", { name: "公告提及分页" })).toBeVisible();
+  await main.getByRole("searchbox").fill("CVE-2099-12345");
+  await main.evaluate(el => {
+    el.querySelector("form")!.requestSubmit();
+    const size = el.querySelector<HTMLSelectElement>('select[aria-label="每页条数"]')!;
+    size.value = "10";
+    size.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect.poll(() => filters).toMatchObject({ q: "CVE-2099-12345", kind: "exp", page: "1", limit: "10" });
+});
+
 test("grouped public PoC catalog retains search, page and open sources on both return paths", async ({ page }) => {
   const nativeId = "CNVD-2099-00001", cve = "CVE-2099-10001";
   const group = { identifier: cve, title: "合成目录", cve_id: cve, catalog_cve: cve, native_id: nativeId,

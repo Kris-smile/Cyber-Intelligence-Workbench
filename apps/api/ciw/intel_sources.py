@@ -73,6 +73,7 @@ class AdvisoryRecord:
     epss: EpssObservation | None = None
     reference_statements: tuple[tuple[str, tuple[str, ...]], ...] = ()
     reference_reviewed: bool = False
+    cisa_poc_locator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -450,6 +451,39 @@ def _cna_ranges(cna):
     return tuple(result)
 
 
+def cisa_ssvc_poc(body, cve_id):
+    """Read the CISA Coordinator's most recent supported SSVC decision for this CVE."""
+    decisions = []
+    for adp_index, adp in enumerate(_array(body.get("containers", {}).get("adp", []))):
+        provider = adp.get("providerMetadata") if isinstance(adp, dict) else None
+        if not isinstance(provider, dict) or provider.get("orgId") != "134c704f-9b21-4f2e-91b3-4a467353bcc0":
+            continue
+        for metric_index, metric in enumerate(_array(adp.get("metrics", []))):
+            other = metric.get("other") if isinstance(metric, dict) else None
+            if not isinstance(other, dict) or other.get("type") != "ssvc":
+                continue
+            score = other.get("content")
+            if not isinstance(score, dict) or score.get("id") != cve_id or score.get("role") != "CISA Coordinator":
+                continue
+            try:
+                assessed = _time(score.get("timestamp"))
+            except SourceError:
+                return None
+            options = score.get("options", [])
+            decision = None
+            if score.get("version") == "2.0.3" and isinstance(options, list):
+                exploitation = [opt["Exploitation"] for opt in options if isinstance(opt, dict) and "Exploitation" in opt]
+                if exploitation == ["poc"]:
+                    decision = {"locator": f"/containers/adp/{adp_index}/metrics/{metric_index}/other/content",
+                                "assessed_at": score["timestamp"], "version": "2.0.3", "exploitation": "poc"}
+            decisions.append((assessed, decision))
+    if not decisions:
+        return None
+    latest = max(assessed for assessed, _ in decisions)
+    current = [decision for assessed, decision in decisions if assessed == latest]
+    return current[0] if all(current) else None
+
+
 def _cve_record(body, cve_id, listed_at):
     body = _mapping(body)
     meta = _mapping(body.get("cveMetadata"))
@@ -491,12 +525,16 @@ def _cve_record(body, cve_id, listed_at):
               "disclosure_status": disclosure}
     disclosure_locator = "/containers/cna/references" if disclosure else None
     fields.update(reference_metadata(statements, "/containers/cna/references"))
+    assessment = cisa_ssvc_poc(body, cve_id) if status == "published" else None
+    if assessment:
+        fields["cisa_ssvc"] = assessment
     return AdvisoryRecord(
         cve_id, f"https://www.cve.org/CVERecord?id={cve_id}", _iso(updated), updated,
         **_snapshot(body, fields),
         cve_ids=(cve_id,), title=title, description=description, lifecycle_status=status,
         published_at=published_at, cvss=tuple(scores), ranges=ranges, disclosure_status=disclosure,
         disclosure_locator=disclosure_locator, reference_statements=statements, reference_reviewed=True,
+        cisa_poc_locator=assessment["locator"] if assessment else None,
     )
 
 

@@ -40,6 +40,10 @@ docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python 
 
 ### 公告引用平台与核查范围
 
+CVE Program 实时采集同时读取 CVE 记录中 CISA ADP 的结构化 SSVC 评估。对齐发布机构 UUID、CVE 编号、CISA Coordinator 角色及 2.0.3 版本后，采用该记录里时间最新的评估。同一时间的判定须一致。`Exploitation=poc` 表示 CISA 评估时已有公开 PoC。快照保存判断值、评估时间及 JSON 位置。新版快照替代旧版时重新计算当前状态，`active`、`none` 和通用 Exploit 标签均不会单独产生公开 PoC 判断。[CISA 字段说明](https://github.com/cisagov/vulnrichment#ssvc-decision-points)
+
+部署维护者可使用 CVE Program 官方发行页的小时增量 ZIP 和对应资产 SHA-256 回补既有公告。将已核实的文件放到 API 容器后，在容器内执行 `python -m ciw.cve_release_import /path/to/delta.zip --sha256 <官方摘要>`。只读本地归档，每 25 份公告与其快照和声明同事务提交。失败后可重新运行同一文件，已提交记录按既有快照身份去重。重复导入与在线更新共用版本检查，增量游标独立保存。[CVE Program 官方发行页](https://github.com/CVEProject/cvelistV5/releases)
+
 NVD、CVE Program、GitHub Advisory 和 OSV 在采集公告时同时检查披露元数据。CNVD/CNNVD 导入时检查经复核的公告披露字段。若公告明确指出平台，可在对应披露项的 `reference_platforms` 中登记 `github`、`exploit_db`。KEV 和 EPSS 分别反映在野利用与预测概率，不能证明材料公开。带 proof-of-concept 标签的引用归入 PoC，公告引用的 Exploit-DB 条目归入 EXP，只有通用 Exploit 标签时类型保留未知。三者均为“来源提及”，并保存可识别的平台名称及报告它的公告。普通 GitHub 代码、补丁和讨论链接不建立材料声明。
 
 工作台对当前有效快照分别统计可核查公告数、已检查保存字段数、采集时已检查引用字段数。旧快照保持原样；本地回填依据已存元数据，原先未保存的平台保持未知。每条声明可回到对应公告与快照。来源更新或撤回时，当前视图跟随最新有效快照，历史可在快照页复核。

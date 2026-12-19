@@ -54,6 +54,8 @@ docker compose --env-file .env -f infra/compose/compose.yaml exec -T api python 
 
 ## 分页、日报与通知
 
+在 PoC / EXP 中心，「已公开 PoC」按漏洞归并来源，展开可核对公告依据，包括 CISA 在 SSVC 评估时明确记载的公开 PoC。「公告提及」可按 CVE、公告编号及 PoC、EXP、类型未注明筛选当前国际公告的引用声明，查看引用平台和来源快照。[已公开 PoC](http://localhost:5173/#/public-artifacts) · [公告提及](http://localhost:5173/#/public-artifacts?view=mentions)
+
 两个漏洞目录的页脚显示筛选后总数、当前页与总页数，可选择每页 10、25、50 或 100 条。打开漏洞详情可以核对披露声明、来源公告及所属快照。CVE Program、NVD、GitHub Advisory、OSV、CNVD、CNNVD 的公告新快照在入库时核查，来源页显示已核查 / 已保存快照数。旧库可使用本地 CLI 补录核查标记。见[PoC/EXP 维护说明](docs/DISCLOSURE_COLLECTION.md)。
 
 在「自动化工作流 → 本地披露核查覆盖」点击某来源的待核查数量，可查看需要首次核查或按新版规则复核的公告。点击总快照数可浏览该来源的所有版本。列表可切换为「有披露声明」或「未见披露声明」。从公告详情返回后保留原筛选、页码和每页条数。[查看待核查公告](http://localhost:5173/#/sources/reviews?status=pending)

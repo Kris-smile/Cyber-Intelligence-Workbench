@@ -532,6 +532,10 @@ def convert_advisory_batch(source_key, batch):
                     "raw_range": item_range.raw_range,
                 }, f"/ranges/{index}",
             ) for index, item_range in enumerate(item.ranges))
+            if is_cve and item.cisa_poc_locator:
+                claims.append(Claim(cve_id, "public_disclosure", {
+                    "identity_key": f"cve_program:{cve_id}:cisa_ssvc:poc", "kind": "poc", "status": "public",
+                }, item.cisa_poc_locator))
             if item.disclosure_status:
                 identity = item.external_key if SAFE_ID.fullmatch(item.external_key) else digest(item.external_key)
                 for kind, platforms in item.reference_statements or (("unknown", ()),):
