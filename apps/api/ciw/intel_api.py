@@ -22,6 +22,7 @@ from ciw.public_poc import (attach_catalog_observations, attach_report_status, c
 from ciw.reviewed_disclosures import reviewed_observations
 from ciw.disclosure_review import REVIEW_SOURCES, get_review_coverage, review_snapshot_query
 from ciw.intel_jobs import SyncInProgress, SyncUnavailable, source_rows, submit_sync
+from ciw.nvd_history import history_enabled, history_rows
 from ciw.intel_schema import (
     affected_ranges, artifact_revisions, component_aliases, component_watches, components,
     data_sources, intelligence_claims, public_artifacts, source_records, source_snapshots,
@@ -356,6 +357,13 @@ def artifact_history(artifact_id: UUID, _current: Session, cursor: Cursor = None
         query = select(arev.id, arev.revision_no, arev.effective_at, arev.disclosure_status, arev.visibility)
         return page(connection, query.where(arev.artifact_id == artifact_id), arev.revision_no,
                     cursor, limit, ["artifact_revisions", artifact_id], int, True)
+
+
+@router.get("/sources/nvd/history", dependencies=[Depends(expensive)])
+def nvd_history():
+    with engine().connect() as conn:
+        enabled = history_enabled(conn)
+        return {"data": [dict(row, auto_sync_enabled=enabled) for row in history_rows(conn)]}
 
 
 @router.get("/sources")

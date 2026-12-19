@@ -556,7 +556,8 @@ def convert_advisory_batch(source_key, batch):
     return SourceBatch(tuple(records), batch.cursor, batch.complete, batch.coverage)
 
 
-def ingest_batch(connection, source_key, batch: SourceBatch | AdvisoryBatch, *, expected_cursor_version=None, now=None):
+def ingest_batch(connection, source_key, batch: SourceBatch | AdvisoryBatch, *, expected_cursor_version=None, now=None,
+                 advance_cursor=True):
     """Write an adapter batch and recompute affected projections within the caller's transaction."""
     from_adapter = not isinstance(batch, SourceBatch)
     if from_adapter:
@@ -646,10 +647,11 @@ def ingest_batch(connection, source_key, batch: SourceBatch | AdvisoryBatch, *, 
     if coverage and not previous_catalog:
         changed.update(connection.execute(select(vulnerabilities.c.id)).scalars())
     revisions = sum(project_vulnerability(connection, vulnerability_id, coverage, now) for vulnerability_id in sorted(changed))
-    connection.execute(update(data_sources).where(data_sources.c.id == source["id"]).values(
-        cursor=batch.cursor if batch.cursor is not None else source["cursor"],
-        coverage=batch.coverage if batch.coverage is not None else source["coverage"],
-        cursor_version=source["cursor_version"] + 1,
-        last_success_at=now if batch.complete else source["last_success_at"], updated_at=now,
-    ))
+    if advance_cursor:
+        connection.execute(update(data_sources).where(data_sources.c.id == source["id"]).values(
+            cursor=batch.cursor if batch.cursor is not None else source["cursor"],
+            coverage=batch.coverage if batch.coverage is not None else source["coverage"],
+            cursor_version=source["cursor_version"] + 1,
+            last_success_at=now if batch.complete else source["last_success_at"], updated_at=now,
+        ))
     return {"records": record_count, "vulnerabilities": len(changed), "revisions": revisions}

@@ -1,7 +1,7 @@
 """PostgreSQL tables for public advisory intelligence."""
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint,
+    Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, ForeignKeyConstraint,
     Index, Integer, LargeBinary, Numeric, String, Table, Text, UniqueConstraint,
     Uuid, func, text,
 )
@@ -249,9 +249,28 @@ disclosure_snapshot_reviews = Table(
     CheckConstraint("evidence_count >= 0", name="disclosure_reviews_count"),
 )
 
+nvd_history_months = Table(
+    "nvd_history_months", metadata,
+    Column("month", Date, primary_key=True),
+    Column("window_end", DateTime(timezone=True), nullable=False),
+    Column("next_index", Integer, nullable=False, server_default=text("0")),
+    Column("generation", Integer, nullable=False, server_default=text("1")),
+    Column("total", Integer), timestamp("completed_at"),
+    Column("last_error", String(64)), timestamp("next_attempt_at", True),
+)
+
+nvd_history_entries = Table(
+    "nvd_history_entries", metadata,
+    Column("month", Date, ForeignKey(nvd_history_months.c.month), primary_key=True),
+    Column("cve_id", String(32), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("poc", Boolean, nullable=False), Column("exp", Boolean, nullable=False),
+    Column("untyped", Boolean, nullable=False),
+)
+
 TABLES = (
     data_sources, source_records, source_snapshots, vulnerabilities, public_artifacts,
     vulnerability_artifacts, components, component_aliases, affected_ranges,
     intelligence_claims, vulnerability_revisions, artifact_revisions, component_watches,
-    disclosure_snapshot_reviews,
+    disclosure_snapshot_reviews, nvd_history_months, nvd_history_entries,
 )

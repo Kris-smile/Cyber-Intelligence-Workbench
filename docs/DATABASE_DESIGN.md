@@ -5,6 +5,7 @@
 ```mermaid
 erDiagram
     data_sources ||--o{ source_records : owns
+    nvd_history_months ||--o{ nvd_history_entries : counts
     source_records ||--o{ source_snapshots : versions
     source_snapshots ||--o{ intelligence_claims : supports
     vulnerabilities ||--o{ vulnerability_revisions : versions
@@ -31,6 +32,8 @@ PostgreSQL 为系统记录源，Alembic 管理迁移。以下为逻辑设计。�
 | 表 | 字段与关联 | 唯一约束与索引 |
 | --- | --- | --- |
 | `data_sources` | `key, kind, base_url, enabled, cadence_seconds, next_due_at?, cursor? jsonb, coverage jsonb, cursor_version, last_success_at?, policy_version` | U(key)，I(enabled,next_due_at) |
+| `nvd_history_months` | NVD 首次发布月、对上游查询的最后一毫秒（含）、当前轮次、下页偏移、上游总数、错误与重试时间、完成时间 | PK(month) |
+| `nvd_history_entries` | 各 CVE 在该月最近一轮核查中的轮次号和 PoC、EXP、类型未明三个提及标记。与公告快照和分页断点同事务写入。对账重扫只统计当前轮次。 | PK(month,cve_id)，month 引用月份表 |
 | `source_records` | `source_id FK, external_key, canonical_url, first_seen_at, last_seen_at`。一条记录可有多次快照 | U(source_id,external_key)，I(last_seen_at) |
 | `source_snapshots` | `record_id FK, upstream_version_key, sha256, media_type, byte_size, compressed_body?, purged_at?, upstream_updated_at?, fetched_at, response_meta jsonb`。保留授权摄取的原始响应片段 | U(record_id,upstream_version_key,sha256)，I(record_id,fetched_at DESC) |
 | `disclosure_snapshot_reviews` | 迁移 0008。每个已核查快照一行。`snapshot_id` 引用 `source_snapshots.id`，`review_version` 为正整数，`reviewed_at` 为数据库核查时间，`evidence_count` 为非负整数 | PK(snapshot_id)，用同一主键查找缺失的核查记录 |

@@ -90,6 +90,12 @@ services:
     command: ["celery", "-A", "ciw.worker:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
     depends_on: *runtime-depends
 
+  nvd-history:
+    <<: *api
+    command: ["python", "-m", "ciw.nvd_history"]
+    restart: unless-stopped
+    depends_on: *runtime-depends
+
   scheduler:
     <<: *api
     environment:

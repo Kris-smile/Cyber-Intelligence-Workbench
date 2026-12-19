@@ -85,7 +85,7 @@ def live():
 def ready():
     with engine().connect() as connection:
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-    if revision != "0012" or not cache().ping():
+    if revision != "0013" or not cache().ping():
         raise HTTPException(503, "not_ready")
     return {"status": "ok"}
 

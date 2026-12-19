@@ -7,6 +7,7 @@ import type { DisclosureReviewCoverage, Job, Source, SyncJob } from "./contracts
 import { reviewHref, reviewLabels, type ReviewStatus } from "./review-location";
 import { DataView, Empty, ErrorNotice, Section, time, useData } from "./shared";
 import { SyncProgress } from "./sync-progress";
+import { NvdHistory } from "./nvd-history";
 
 export const sourceNames: Record<string, string> = {
   cve_program: "CVE Program",
@@ -65,6 +66,7 @@ export function SourcesView({ session }: { session: Session }) {
         ) : <Empty>暂无已配置的来源。</Empty>}
       </DataView>
     </Section>
+    <NvdHistory />
     <Section title="本地披露核查覆盖">
       <p className="ciw-reading">每份当前或历史快照单独计数。点击数量可查看对应公告。</p>
       <a className="ciw-text-link" href={reviewHref({ status: "pending", source: "", page: 1, limit: 25 })}>查看全部待核查快照</a>

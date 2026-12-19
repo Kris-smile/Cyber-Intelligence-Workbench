@@ -9,7 +9,7 @@
 | `github_advisory` | GHSA、CVE 别名与开源生态影响范围，首批覆盖 Maven 和 Composer。 | 以 GHSA ID 标识，首次读取最近 30 天更新的已审阅公告，增量窗口重叠 24 小时。读取两个生态后提交水位，保留撤回状态。 | [GitHub Advisory Database](https://github.com/advisories) |
 | `cnvd`、`cnnvd` | 国内漏洞库原生编号、公告时间、官方详情地址及明示的 CVE 和披露状态。 | 本地受控导入，按来源键和原生编号去重，保留更正快照。 | [调研和导入说明](CHINA_SOURCES.md) |
 | `osv` | Maven、Packagist 公告、CVE 别名、明确的受影响版本与范围。无 CVE 对应时保留来源快照。 | 首次读取两个生态最近 7 天修订的记录，增量窗口重叠 24 小时。按生态、修改时间、记录编号断点续传。 | [OSV 数据发布说明](https://google.github.io/osv.dev/data/) |
-| `nvd` | 英文描述、发布时间、NVD 分析状态、CVSS 3.0 / 3.1 / 4.0。各评分原始发布方及位置保存在快照。 | 首次取最近 7 天修改的 CVE，后续重叠 2 小时，单个窗口最多 30 天。按固定窗口和页偏移提交游标，每 2 小时同步。 | [NVD API](https://nvd.nist.gov/developers/vulnerabilities) |
+| `nvd` | 英文描述、发布时间、NVD 分析状态、CVSS 3.0 / 3.1 / 4.0。各评分原始发布方及位置保存在快照。 | 修订增量首次取最近 7 天，后续重叠 2 小时，单个窗口最多 30 天，每 2 小时同步。另按 NVD 首次发布日期从当前月逐月补采历史，两路共享配额，分别保存断点。 | [NVD API](https://nvd.nist.gov/developers/vulnerabilities) |
 | `epss` | 已入库 CVE 的未来 30 天利用概率、百分位和评分日期。 | 每日查询前一个 UTC 日发布的分值，每次最多 50 个本地 CVE。分页固定日期并累计已查询和有评分条数，缺失记录保留已有的带日期观察。 | [FIRST EPSS API](https://www.first.org/epss/api) |
 | `vendor_*` | 官方公告、受影响范围与修复版本，优先用于该厂商所维护产品的版本声明。 | 每个厂商独立适配，以公告 ID 为先，缺乏稳定 ID 时使用规范 URL。 | [Apache 安全公告](https://www.apache.org/security/)、[PHP 安全信息](https://www.php.net/security/) |
 | `analyst_metadata` | 分析员登记公开材料状态和证据指向。 | 记录人工来源、关联 CVE 或 GHSA、观察时点和证据位置。当前规划可先从已接入公告的引用元数据获得材料线索。 | 由分析员提供可审阅的公开指向 |

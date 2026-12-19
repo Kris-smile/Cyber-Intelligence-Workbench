@@ -83,6 +83,8 @@ Phase 4 增加日报生成、编辑、发布、日程配置和通知接口。Pha
 
 ## 采集任务进度
 
+已登录成员可用 `GET /api/v1/sources/nvd/history` 读取已开始的首次发布月份。`data` 按月倒序，空数组表示尚未启动。每行含 `month`（UTC 月初）、`window_end`（含）、`next_index`、`total`（首批返回前为 null）、`completed_at`、`last_error`、`next_attempt_at` 和 `auto_sync_enabled`（工作区与 NVD 两个开关的有效值）。`checked` 为本轮已核查的唯一 CVE 数，`poc`、`exp` 和 `untyped` 按同一批公告引用中的提及计数，可重叠。完整空月的 `total` 为零且带完成时间。
+
 `/sources` 和 `/dashboard` 的来源对象含有效的 `auto_sync_enabled`。关闭自动采集时 `next_due_at` 为空。最近任务和 `/jobs/{id}` 提供 `finished_at` 与 `run_after`，处于 `retry_wait` 的任务按后者重试。`result_ref` 的页数和记录数按任务累计，含同一任务重试前已提交的页。每页与采集断点、`saved_at` 同事务保存，来源的 `last_success_at` 仅在完整窗口完成时更新。历史任务可能缺少 `saved_at`，被拒收的早期目录用 `stale=true` 标识。上游要求延迟重试时，后台调度也会推迟该来源的下一次自动入队。
 
 ## 漏洞目录的编号分页

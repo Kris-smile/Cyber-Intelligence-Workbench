@@ -264,7 +264,17 @@ def fetch_json(url: str) -> SourceResponse:
     """Fetch JSON from registered public HTTPS endpoints without following links."""
     target = _approved_url(url)
     accept = "application/vnd.github.raw+json" if _CVE_CONTENTS_PATH.fullmatch(target.path) else "application/json"
-    raw, next_cursor = _fetch_bytes(target, accept)
+    if target.hostname == "services.nvd.nist.gov":
+        from ciw.nvd_quota import acquire, postpone
+        acquire()
+        try:
+            raw, next_cursor = _fetch_bytes(target, accept)
+        except SourceError as exc:
+            if exc.code == "source_rate_limited":
+                postpone(exc.retry_after or 60)
+            raise
+    else:
+        raw, next_cursor = _fetch_bytes(target, accept)
     try:
         return SourceResponse(json.loads(raw), next_cursor)
     except (ValueError, RecursionError):
@@ -811,18 +821,8 @@ def _nvd(request, cursor):
     offset = cursor.get("offset", 0)
     if lower > upper or upper - lower > timedelta(days=30) or type(offset) is not int or offset < 0:
         raise SourceError("source_invalid_cursor")
-    params = {"lastModStartDate": _iso(lower), "lastModEndDate": _iso(upper),
-              "startIndex": offset, "resultsPerPage": _NVD_PAGE_SIZE}
-    body = _mapping(request(f"{NVD_URL}?{urlencode(params)}").data)
-    entries = _array(body.get("vulnerabilities"))
-    total = body.get("totalResults")
-    if (type(body.get("startIndex")) is not int or body["startIndex"] != offset or type(total) is not int
-            or len(entries) > _NVD_PAGE_SIZE or offset + len(entries) > total
-            or (not entries and total > offset)):
-        raise SourceError("source_invalid_pagination", True)
-    records = tuple(_nvd_record(entry) for entry in entries)
-    if len({record.external_key for record in records}) != len(records):
-        raise SourceError("source_invalid_pagination", True)
+    params = {"lastModStartDate": _iso(lower), "lastModEndDate": _iso(upper)}
+    records, total = _nvd_page(request, params, offset, _NVD_PAGE_SIZE)
     through = offset + len(records)
     complete = through >= total
     current = {"watermark": _iso(upper)} if complete else {"window": window, "offset": through}
@@ -830,6 +830,38 @@ def _nvd(request, cursor):
         "mode": "nvd_modified", "updated_from": _iso(lower), "updated_through": _iso(upper),
         "coverage_complete": complete, "total": total, "read": through,
     })
+
+
+def _nvd_page(request, window, offset, page_size):
+    params = {**window, "startIndex": offset, "resultsPerPage": page_size}
+    body = _mapping(request(f"{NVD_URL}?{urlencode(params)}").data)
+    entries = _array(body.get("vulnerabilities"))
+    total = body.get("totalResults")
+    if (type(body.get("startIndex")) is not int or body["startIndex"] != offset or type(total) is not int
+            or len(entries) > page_size or offset + len(entries) > total
+            or (not entries and total > offset)):
+        raise SourceError("source_invalid_pagination", True)
+    records = tuple(_nvd_record(entry) for entry in entries)
+    if len({record.external_key for record in records}) != len(records):
+        raise SourceError("source_invalid_pagination", True)
+    return records, total
+
+
+def nvd_published_page(start, end, offset, *, request=fetch_json):
+    """Read one page of official announcements in a closed UTC publication window."""
+    window = {"pubStartDate": _iso(start), "pubEndDate": _iso(end)}
+    page_size = 100
+    while True:
+        try:
+            records, total = _nvd_page(request, window, offset, page_size)
+            break
+        except SourceError as exc:
+            if exc.code != "source_response_too_large" or page_size == 1:
+                raise
+            page_size = max(1, page_size // 2)
+    if any(not start <= record.published_at <= end for record in records):
+        raise SourceError("source_record_mismatch")
+    return records, total
 
 
 def _probability(value):
